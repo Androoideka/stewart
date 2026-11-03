@@ -311,14 +311,29 @@ shape as devcontainers), and the reviewer reads them daily.
 Contract:
 
 - `FROM` whatever the agent decides (line 1 of the review). The harness
-  floor is bash — the provisioner's support layer ensures it (installs it
-  via the base's package manager if missing; fails the build with a clear
-  error if the base has neither bash nor a known package manager).
+  floor is bash — the provisioner's support layer ensures it with a
+  short-circuiting install chain, no detection logic: the first element
+  that works stops the chain, and managers the base lacks fail as instant
+  "command not found" lookups. Written in POSIX sh (bash may not exist
+  yet), one `||` element per manager, `apt-get` paired with its `update`
+  (fresh debian bases have no package lists), and a trailing element that
+  turns an exhausted chain into the designed clear error. If a manager
+  that exists fails for a real reason, its error is in the build log
+  above the cascade — the designed loop (build fails → agent reads the
+  log → fixes → re-requests) handles it:
+
+      RUN command -v bash || \
+          apk add --no-cache bash || \
+          dnf install -y bash || \
+          microdnf install -y bash || \
+          { apt-get update && apt-get install -y --no-install-recommends bash; } || \
+          { pacman -Sy --noconfirm --needed bash; } || \
+          { echo "ERROR: no bash and no working package manager (tried apk, dnf, microdnf, apt-get, pacman)" >&2; exit 1; }
 - Toolchain lines: ordinary `RUN` steps (`pacman -S nodejs npm`, rustup,
   …) — baked into the image, run as root at build time, container-internal
   only.
 - Dependency lines: `RUN @install <cmd>` — a provisioning-time step, run
-  with the project mounted rw at its real path, as the agent user
+  with the project mounted rw at its real path, as the host user's uid
   (keep-id), outbound network (slirp). The convention is for project
   dependencies: `RUN @install npm ci` (from the project's
   package-lock.json), `RUN @install python -m venv .venv &&
@@ -327,7 +342,16 @@ Contract:
   install phase. One file, one review. The marker is repo-owned, not an
   ecosystem convention (the closest analog is devcontainers'
   `postCreateCommand`); a separate install file would double the review
-  surface.
+  surface. Not baked into the image, for four reasons: baking project
+  deps would put project files in the build context (the context is
+  minimal by decision); baked files are root-owned, but the container
+  runs as the host uid and cannot modify root-owned files; the image
+  changes when the toolchain changes (rare, expensive: re-pull +
+  rebuild) while deps change when the lockfile changes (frequent, cheap:
+  one install in a throwaway from the existing image) — baking routes
+  the frequent change through the expensive path; and deps in the
+  project are visible and rm-able at the host path, while baked deps
+  live in image layers, removable only by rebuilding.
 - Lockfiles: installs run from the project's lockfiles, so the approved
   spec names exact versions. If the project has no lockfile, the agent
   resolves and writes one into the project first — the spec is persistent
