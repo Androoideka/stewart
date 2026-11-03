@@ -251,7 +251,7 @@ check_elevation() {
     return
   fi
   if [[ ! -x "$WAITER" || ! -x "$ELEVATED_CLI" ]]; then
-    skip "elevation (gate binaries not installed — set the PINS in install.sh)"
+    skip "elevation (gate binaries not installed — set AGENT_SANDBOX_GATE_REPO)"
     return
   fi
   if ! sudo -n systemctl is-active --quiet elevation-gate 2>/dev/null; then

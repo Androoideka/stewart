@@ -37,7 +37,7 @@ cd agent-sandbox
 rootless `registries.conf` (if absent) → the digest-pinned container image
 (rebuilt only when the Dockerfile changes) → scripts + assets → the gate
 (latest-release binaries + system user + systemd unit + D-Bus policy) → pi-bolt
-(the **latest release**, see PINS) → the three settings keys (surgical
+(the **latest release**, see Trust steps) → the three settings keys (surgical
 merge into the sandbox's **agent directory**, `~/.pi/agent-sandbox/settings.json`
 by default) → the `pi-sandbox` launcher.
 
@@ -84,12 +84,12 @@ Installed to: `~/.local/bin/` (scripts + `pi-sandbox` + waiter/askpass/elevated 
 `/usr/local/bin/elevation-gate` + `/etc/systemd/system/` +
 `/usr/share/dbus-1/system.d/` (gate, as root).
 
-## PINS
+## Trust steps
 
 Neither external component is pinned by version — both come from their
 **latest release**, checksum-verified against the release's `SHA256SUMS`.
 
-The gate: `install.sh`'s PINS block names its GitHub repo
+The gate: `install.sh` names its GitHub repo in the config section
 (`AGENT_SANDBOX_GATE_REPO`, unset until the Rust repo exists); install.sh
 then takes its latest release automatically — the artifact
 `agent-elevation-gate-<tag>-x86_64-gnu.tar.gz` plus `SHA256SUMS`, checked

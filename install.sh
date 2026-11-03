@@ -15,7 +15,7 @@
 #   4. scripts → ~/.local/bin, assets (extension, prompts) → ~/.local/share/agent-sandbox
 #   5. gate: latest-release binaries + system user + systemd unit + D-Bus policy
 #   6. pi-bolt: the latest release (installer + binary checksum-verified,
-#      release Ed25519-signed — see the PINS note)
+#      release Ed25519-signed — see README "Trust steps")
 #   7. settings: the three sandbox keys, applied surgically to
 #      the sandbox's agent directory (every other key untouched, backup kept)
 
@@ -31,26 +31,13 @@ IMAGE="${AGENT_SANDBOX_IMAGE:-agent-sandbox/base:local}"
 AGENT_DIR="${AGENT_SANDBOX_AGENT_DIR:-$HOME/.pi/agent-sandbox}"
 SETTINGS_FILE="$AGENT_DIR/settings.json"
 
+# External components — latest release + SHA256SUMS-verified (README "Trust steps"):
+GATE_REPO="${AGENT_SANDBOX_GATE_REPO:-}"  # the Rust gate repo; unset until it exists (that step is skipped)
+PI_BOLT_REPO="opensec-git/Pi-Bolt"        # upstream; always the latest release
+
 log()  { echo "install: $*"; }
 warn() { echo "install: WARNING: $*" >&2; }
 die()  { echo "install: ERROR: $*" >&2; exit 1; }
-
-# ============================================================================
-# PINS — the trust steps (see DESIGN.md "Zero-build ethos").
-#
-# Neither external component is pinned by version: both are fetched from
-# their latest release, checksum-verified against the release's SHA256SUMS.
-# pi-bolt additionally gets its release's Ed25519 signature check (via the
-# release's own installer, which we verify before running). The gate gets
-# the same treatment as soon as its releases carry a signature; until then
-# the checksum is the verification step.
-#
-# pi-bolt: fixed upstream repo, always the latest release.
-# gate: our Rust repo — set GATE_REPO once it exists; install.sh then takes
-#       its latest release automatically (no tag to bump, ever).
-# ============================================================================
-GATE_REPO="${AGENT_SANDBOX_GATE_REPO:-}"        # e.g. "org/agent-elevation-gate" (unset until the repo exists)
-PI_BOLT_REPO="opensec-git/Pi-Bolt"              # upstream; always the latest release
 
 # --- sanity -------------------------------------------------------------------
 [[ "$(uname -s)" == "Linux" ]] || die "Linux only"
@@ -149,7 +136,7 @@ fetch_verified() {
 
 install_gate() {
   if [[ -z "$GATE_REPO" ]]; then
-    warn "gate: skipped — set AGENT_SANDBOX_GATE_REPO once the Rust repo exists (see the PINS block)"
+    warn "gate: skipped — set AGENT_SANDBOX_GATE_REPO once the Rust repo exists (see README 'Trust steps')"
     return 0
   fi
   local base tag
