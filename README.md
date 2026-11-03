@@ -2,7 +2,8 @@
 
 Provisioning repo for the agent sandbox + host-elevation layer, per
 [DESIGN.md](DESIGN.md). Zero-build: scripts come from this repo; the gate
-binaries and pi-bolt are pinned prebuilt downloads.
+binaries and pi-bolt come from their latest releases, checksum-verified
+against the release's SHA256SUMS (pi-bolt: release-signed as well).
 
 **Tool surface** (what pi sees):
 
@@ -35,7 +36,7 @@ cd agent-sandbox
 `install.sh` needs nothing compiled. It does, in order: prerequisites →
 rootless `registries.conf` (if absent) → the digest-pinned container image
 (rebuilt only when the Dockerfile changes) → scripts + assets → the gate
-(pinned binaries + system user + systemd unit + D-Bus policy) → pi-bolt
+(latest-release binaries + system user + systemd unit + D-Bus policy) → pi-bolt
 (the **latest release**, see PINS) → the three settings keys (surgical
 merge into the sandbox's **agent directory**, `~/.pi/agent-sandbox/settings.json`
 by default) → the `pi-sandbox` launcher.
@@ -85,13 +86,18 @@ Installed to: `~/.local/bin/` (scripts + `pi-sandbox` + waiter/askpass/elevated 
 
 ## PINS
 
-The gate is the only pinned component: `install.sh`'s PINS block names its
-GitHub repo + release tag; it is fetched as
-`agent-elevation-gate-<tag>-x86_64-gnu.tar.gz` plus `SHA256SUMS` from the
-release and checksum-verified before install. Until the pins are set, that
-step is skipped with a notice (host-bash works; elevated-bash does not).
-The gate release must ship four binaries: `elevation-gate`,
-`elevation-waiter`, `elevated-askpass`, `elevated`.
+Neither external component is pinned by version — both come from their
+**latest release**, checksum-verified against the release's `SHA256SUMS`.
+
+The gate: `install.sh`'s PINS block names its GitHub repo
+(`AGENT_SANDBOX_GATE_REPO`, unset until the Rust repo exists); install.sh
+then takes its latest release automatically — the artifact
+`agent-elevation-gate-<tag>-x86_64-gnu.tar.gz` plus `SHA256SUMS`, checked
+before install. Until the repo exists, that step is skipped with a notice
+(host-bash works; elevated-bash does not). The gate release must ship four
+binaries: `elevation-gate`, `elevation-waiter`, `elevated-askpass`,
+`elevated`. Once its releases carry a signature, the gate gets the same
+signature check pi-bolt has.
 
 pi-bolt is deliberately **not** pinned — install.sh always takes the latest
 release from `opensec-git/Pi-Bolt`. Trust comes from the release's own
@@ -182,7 +188,7 @@ inactive — the agent reaches the host only through the two extension tools.
 | `AGENT_SANDBOX_WAITER` | `~/.local/bin/elevation-waiter` | the extension's gate waiter |
 | `AGENT_SANDBOX_ENSURE_CONTAINER` | `~/.local/bin/ensure-container` | the wrapper's ensure script |
 | `AGENT_SANDBOX_DEBUG_LOG` | unset | fence-runner appends its full bwrap argv here |
-| `AGENT_SANDBOX_GATE_REPO` / `_TAG` | unset | the gate's GitHub repo + release tag (install.sh PINS) |
+| `AGENT_SANDBOX_GATE_REPO` | unset | the gate's GitHub repo (the Rust repo, once it exists); install.sh takes its latest release |
 
 ## Troubleshooting
 

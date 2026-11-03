@@ -3,8 +3,8 @@
 # install.sh — idempotent top-level installer for agent-sandbox.
 #
 # Zero-build: nothing is compiled. Scripts come from this repo; the gate
-# binaries and pi-bolt are pinned prebuilt downloads, verified against
-# their release SHA256SUMS (the same trust step as any pinned release).
+# binaries and pi-bolt come from their latest releases, checksum-verified
+# against the release's SHA256SUMS (pi-bolt: release-signed as well).
 #
 # Usage:  ./install.sh          (re-runnable; every step is check-then-act)
 #
@@ -13,7 +13,7 @@
 #   2. rootless podman registries.conf (if absent)
 #   3. container image (digest-pinned; rebuilt only when the Dockerfile changes)
 #   4. scripts → ~/.local/bin, assets (extension, prompts) → ~/.local/share/agent-sandbox
-#   5. gate: pinned binaries + system user + systemd unit + D-Bus policy
+#   5. gate: latest-release binaries + system user + systemd unit + D-Bus policy
 #   6. pi-bolt: the latest release (installer + binary checksum-verified,
 #      release Ed25519-signed — see the PINS note)
 #   7. settings: the three sandbox keys, applied surgically to
@@ -38,27 +38,23 @@ die()  { echo "install: ERROR: $*" >&2; exit 1; }
 # ============================================================================
 # PINS — the trust steps (see DESIGN.md "Zero-build ethos").
 #
-# The gate is the only pinned component: install.sh fetches it as a prebuilt
-# artifact verified against the release's SHA256SUMS. Bump deliberately.
+# Neither external component is pinned by version: both are fetched from
+# their latest release, checksum-verified against the release's SHA256SUMS.
+# pi-bolt additionally gets its release's Ed25519 signature check (via the
+# release's own installer, which we verify before running). The gate gets
+# the same treatment as soon as its releases carry a signature; until then
+# the checksum is the verification step.
 #
-# pi-bolt is deliberately NOT pinned: install.sh always takes the latest
-# release, and trust comes from the release's own signed checksums instead
-# (its installer verifies the binary's SHA-256 and the release's Ed25519
-# signature; a signature that does not verify stops the install). The
-# installer script itself is fetched from the release and verified against
-# the same SHA256SUMS before it is run.
-#
-# Set via env (AGENT_SANDBOX_*) or fill in the defaults below once the
-# repos/releases exist. Until set, the corresponding steps are skipped
-# with a notice and the rest of the install proceeds.
+# pi-bolt: fixed upstream repo, always the latest release.
+# gate: our Rust repo — set GATE_REPO once it exists; install.sh then takes
+#       its latest release automatically (no tag to bump, ever).
 # ============================================================================
-GATE_REPO="${AGENT_SANDBOX_GATE_REPO:-}"        # e.g. "org/agent-elevation-gate"
-GATE_TAG="${AGENT_SANDBOX_GATE_TAG:-}"          # e.g. "v0.1.0"
+GATE_REPO="${AGENT_SANDBOX_GATE_REPO:-}"        # e.g. "org/agent-elevation-gate" (unset until the repo exists)
 PI_BOLT_REPO="opensec-git/Pi-Bolt"              # upstream; always the latest release
 
 # --- sanity -------------------------------------------------------------------
 [[ "$(uname -s)" == "Linux" ]] || die "Linux only"
-[[ "$(uname -m)" == "x86_64" ]] || die "x86_64 only (the pinned gate binaries are x86-64-gnu)"
+[[ "$(uname -m)" == "x86_64" ]] || die "x86_64 only (the gate binaries are x86-64-gnu)"
 [[ "$(id -u)" -ne 0 ]] || die "run as the normal user (rootless podman), not root"
 
 # --- 1. prerequisites -----------------------------------------------------------
@@ -141,7 +137,7 @@ else
   log "installed extension to $ASSETS_DIR/extension (no npm on host — pi resolves typebox from its own install)"
 fi
 
-# --- 5. gate: pinned binaries + system user + unit + D-Bus policy -----------------------
+# --- 5. gate: latest-release binaries + system user + unit + D-Bus policy -----
 fetch_verified() {
   # <artifact-url> <sha256sums-url> <dest-file>
   local url="$1" sums_url="$2" dest="$3"
@@ -152,16 +148,20 @@ fetch_verified() {
 }
 
 install_gate() {
-  if [[ -z "$GATE_REPO" || -z "$GATE_TAG" ]]; then
-    warn "gate: skipped — set AGENT_SANDBOX_GATE_REPO + AGENT_SANDBOX_GATE_TAG (see the PINS block)"
+  if [[ -z "$GATE_REPO" ]]; then
+    warn "gate: skipped — set AGENT_SANDBOX_GATE_REPO once the Rust repo exists (see the PINS block)"
     return 0
   fi
-  local base="https://github.com/${GATE_REPO}/releases/download/${GATE_TAG}"
-  local artifact="agent-elevation-gate-${GATE_TAG}-x86_64-gnu.tar.gz"
+  local base tag
+  base="https://github.com/${GATE_REPO}/releases/latest/download"
+  tag="$(curl -fsSL --retry 3 "https://api.github.com/repos/${GATE_REPO}/releases/latest" \
+          | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')" \
+    || die "gate: could not resolve the latest release of ${GATE_REPO}"
+  local artifact="agent-elevation-gate-${tag}-x86_64-gnu.tar.gz"
   local tmp
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' RETURN
-  log "downloading gate ${GATE_REPO}@${GATE_TAG}"
+  log "downloading gate ${GATE_REPO} (latest release: ${tag})"
   fetch_verified "$base/$artifact" "$base/SHA256SUMS" "$tmp/$artifact"
   tar -xzf "$tmp/$artifact" -C "$tmp"
   sudo install -m 755 -o root -g root "$tmp/elevation-gate" /usr/local/bin/elevation-gate
@@ -269,6 +269,6 @@ echo "install: done."
 echo "  run the sandboxed pi:   pi-sandbox"
 echo "  tool surface: bash (container) | host-bash (fenced) | elevated-bash (human-gated)"
 echo "  next: ./verify.sh"
-if [[ -z "$GATE_REPO" || -z "$GATE_TAG" ]]; then
-  echo "  note: elevation not installed yet (gate pins unset) — host-bash works, elevated-bash will not."
+if [[ -z "$GATE_REPO" ]]; then
+  echo "  note: elevation not installed yet (gate repo unset) — host-bash works, elevated-bash will not."
 fi

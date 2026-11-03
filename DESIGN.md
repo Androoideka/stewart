@@ -26,8 +26,8 @@ Repos (two, split by build need):
   TypeScript, nothing to compile.
 - **agent-elevation-gate** (Rust repo): the human-in-the-loop elevation
   core (gate service, waiter, askpass, CLI) — one crate, multiple
-  binaries. Built into pinned binaries by GitHub CI/CD; install.sh never
-  compiles.
+  binaries. Built into release binaries by GitHub CI/CD; install.sh never
+  compiles (it takes the latest release, checksum-verified).
 
 ## The tool surface
 
@@ -476,7 +476,7 @@ TypeScript), nothing to compile:
 agent-sandbox/
 ├── DESIGN.md
 ├── README.md                 # quickstart: prerequisites, install, verify, uninstall
-├── install.sh                # idempotent top-level installer (zero-build: downloads pinned binaries)
+├── install.sh                # idempotent top-level installer (zero-build: downloads latest-release binaries)
 ├── uninstall.sh
 ├── verify.sh                 # asserts the invariants; CI-runnable
 ├── bin/
@@ -504,9 +504,11 @@ newer glibc.)
 
 **Zero-build ethos**: install.sh never compiles. Everything it uses is
 ready when used — scripts from this repo, and prebuilt binaries downloaded
-with verification: the gate binaries from agent-elevation-gate's releases
-(pinned tag + SHA256SUMS — this repo pins the component repo's tag +
-checksums), and pi-bolt from the **latest release** of opensec-git/Pi-Bolt
+with verification: the gate binaries from agent-elevation-gate's
+**latest release** (artifact + SHA256SUMS, checked before install — no pin
+by decision: it's our tool, and the checksum binds each release to what its
+author actually published), and pi-bolt from the **latest release** of
+opensec-git/Pi-Bolt
 (no pin by decision: trust comes from the release's own signing — the
 binary's SHA-256 and the release's Ed25519 signature, checked by the
 release's installer, which is itself fetched from the release and
@@ -539,7 +541,7 @@ defaults — untouched:
 git, sudo, dbus-user-session, pi-bolt (latest release, checksum +
 signature verified, installed to `~/.pi-bolt` with a link in
 `~/.local/bin`). The gate binaries are
-not a prerequisite — install.sh downloads the pinned tag from
+not a prerequisite — install.sh downloads the latest release from
 agent-elevation-gate's releases.
 
 **Build order** (each step independently testable):
@@ -548,7 +550,7 @@ agent-elevation-gate's releases.
    `AGENTS.md` → agent runs sandboxed, `bash` only.
 2. Extension + `fence-runner` → `host-bash` works (ro `/`, rw project, no
    net, trailer).
-3. Gate binaries (pinned download) + `elevated` CLI + the extension's
+3. Gate binaries (latest-release download) + `elevated` CLI + the extension's
    `elevated-bash` → elevation round-trip, including the `sudo` flag.
 4. `fetch` routing in fence-runner + `fetch-runner` (host-side download +
    offline install).
