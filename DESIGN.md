@@ -342,16 +342,25 @@ Contract:
   install phase. One file, one review. The marker is repo-owned, not an
   ecosystem convention (the closest analog is devcontainers'
   `postCreateCommand`); a separate install file would double the review
-  surface. Not baked into the image, for four reasons: baking project
-  deps would put project files in the build context (the context is
-  minimal by decision); baked files are root-owned, but the container
-  runs as the host uid and cannot modify root-owned files; the image
-  changes when the toolchain changes (rare, expensive: re-pull +
-  rebuild) while deps change when the lockfile changes (frequent, cheap:
-  one install in a throwaway from the existing image) — baking routes
-  the frequent change through the expensive path; and deps in the
-  project are visible and rm-able at the host path, while baked deps
-  live in image layers, removable only by rebuilding.
+  surface. Not baked into the image, because of mount semantics: the
+  runtime container bind-mounts the project at its real path, and a
+  bind mount is opaque — content the image has at the mount point is
+  hidden. Deps baked at the project path are invisible at runtime
+  (shadowed by the host dir); deps baked elsewhere are not the
+  project's deps. Project deps must therefore be installed into the
+  project after the mount exists — that is this phase. The same wall is
+  why devcontainers have `postCreateCommand`: the ecosystem does not
+  bake workspace deps either. Baking still works for the toolchain
+  (node, compilers — they live in `/usr`, outside the mount); only
+  project-path deps are the problem. Build caching makes the rebuild
+  cost about the same either way (a changed spec re-runs only the
+  layers after the change) — the deciding factor is where the files
+  end up, not the cost. One accepted failure mode: a Containerfile
+  that `COPY`s project files and `RUN`s an install at the project path
+  builds fine and is silently shadowed at runtime; the runtime error
+  (missing module) is clear, the fix is one line (`@install`), and
+  detecting that combination statically is the machinery this design
+  avoids — it goes through the designed loop.
 - Lockfiles: installs run from the project's lockfiles, so the approved
   spec names exact versions. If the project has no lockfile, the agent
   resolves and writes one into the project first — the spec is persistent
@@ -381,11 +390,10 @@ Flow:
    sudo): re-runs the lint (log only — the human has already decided),
    composes the build file (the fixed support layer inserted right after
    the `FROM`, before the agent's steps — the file on disk is never
-   modified), `podman build --net slirp4netns` with a minimal build
-   context (the composed Containerfile only — never the project: the
-   image is a toolchain, and project files have no business in it; a
-   `COPY`/`ADD` with a local source fails the build clearly, and the
-   agent fixes the file), tags the image `agent-<hash>:<spechash>`, runs
+   modified), `podman build --net slirp4netns` with the project as the
+   build context (podman's default — no detection, no exceptions;
+   `.containerignore` works if the agent wants to exclude `.git` and the
+   like), tags the image `agent-<hash>:<spechash>`, runs
    the `@install` lines in a container from the image (project rw, home
    dir rw, `--net slirp4netns`, the host user's uid), and
    creates/recreates the container `agent-<hash>` (`--network=none`,
