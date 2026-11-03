@@ -6,11 +6,17 @@
 #
 #     agent-shell -c <command>          (cwd = the project directory)
 #
-# Every command — including user !/!! commands, which use the same resolved
-# shell — lands in the fence: the host as read-only reference, the project
-# rw at its real path, no network, $HOME invisible. The fence is stateless
-# (a view of the host, not an environment); anything that needs state or
-# tooling is the container's job (the `sandbox` tool).
+# Pure passthrough: resolve the project (the tool's cwd) and hand the
+# command to the fence. Every command — including user !/!! commands,
+# which use the same resolved shell — lands in the fence: the host as
+# read-only reference, the project rw at its real path, no network,
+# $HOME invisible. The fence is stateless (a view of the host, not an
+# environment); anything that needs state or tooling is the container's
+# job (the `sandbox` tool).
+#
+# The project guard (git work tree, rclone refuse, file-count cap) runs
+# once at session start — the launcher (pishi) calls agent-ensure, not
+# per command here.
 #
 # Exit: the command's exit code (fence-runner appends the fence trailer
 # when stderr shows a fence-caused failure). A bwrap-level failure is
@@ -19,40 +25,15 @@
 set -euo pipefail
 
 die() { echo "agent-shell: $*" >&2; exit 2; }
-log() { echo "agent-shell: $*" >&2; }
 
 [[ $# -ge 2 && "$1" == "-c" ]] || die "expected invocation: agent-shell -c <command>"
 COMMAND="$2"
 
-# --- the project (pi starts us in it) ---------------------------------------
-# realpath first: a symlinked path must not become a second project for the
-# same directory.
+# The project is the tool's cwd (pi starts it in the project). realpath
+# first: a symlinked path must not become a second project for the same
+# directory.
 PROJECT="$(realpath -- "$(pwd)")" || die "cannot resolve project path: $(pwd)"
 
-# --- ensure: the VCS guard (idempotent, per command) ---------------------------
-# The project must be a git work tree (the design's commit/recovery path).
-# An existing work tree (this path or a parent repo) is always allowed, no
-# init — this is also the check that prevents re-initializing an existing
-# repo or nesting one inside a parent repo. Auto-init is guarded:
-#   - refuse rclone (network) mounts — a flaky container bind;
-#   - capped file count (streaming, bounded — finds file #10001 and exits).
-MAX_FILES=10000
-if ! git -C "$PROJECT" rev-parse --git-dir >/dev/null 2>&1; then
-  mount_info="$(findmnt -no FSTYPE,SOURCE -T "$PROJECT" 2>/dev/null || true)"
-  if grep -qi 'rclone' <<<"$mount_info"; then
-    die "project is on an rclone mount — refusing to auto-initialize (a network mount is a flaky container bind); move the project to local storage"
-  fi
-  count="$( { find "$PROJECT" -type f 2>/dev/null || true; } | head -n $((MAX_FILES + 1)) | wc -l)"
-  if [[ "$count" -gt "$MAX_FILES" ]]; then
-    die "directory too large to auto-initialize as a project; if you intend this as a project, run 'git init' yourself and restart"
-  fi
-  git -C "$PROJECT" init -q
-  git -C "$PROJECT" config user.name  "${AGENT_SANDBOX_GIT_NAME:-pi-agent}"
-  git -C "$PROJECT" config user.email "${AGENT_SANDBOX_GIT_EMAIL:-agent@localhost}"
-  log "project was not a git work tree; auto-initialized (identity: pi-agent <agent@localhost>)"
-fi
-
-# --- run the command in the fence ---------------------------------------------
 FENCE_RUNNER="${AGENT_SANDBOX_FENCE_RUNNER:-$HOME/.local/bin/fence-runner}"
 [[ -x "$FENCE_RUNNER" ]] || die "fence-runner not found at $FENCE_RUNNER — run install.sh"
 exec "$FENCE_RUNNER" "$PROJECT" -- "$COMMAND"

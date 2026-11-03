@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+#
+# agent-ensure — the one-shot project guard, run at session start (see
+# DESIGN.md).
+#
+# Usage:  agent-ensure [project-path]     (default: the current directory)
+#
+# The launcher (pishi for interactive sessions; the job launcher for
+# pi-durable) calls this before starting the agent, so the working
+# directory is problem-free before the first command:
+#   - the project is a git work tree (auto-init is guarded);
+#   - auto-init refuses rclone (network) mounts and directories over the
+#     file-count cap.
+#
+# An existing work tree (this path or a parent repo) is always allowed, no
+# init — this is also the check that prevents re-initializing an existing
+# repo or nesting one inside a parent repo.
+#
+# Exit: 0 = the working directory is fine; 2 = refused (the reason is on
+# stderr — the launcher should not start the session in this directory).
+
+set -euo pipefail
+
+die() { echo "agent-ensure: $*" >&2; exit 2; }
+log() { echo "agent-ensure: $*" >&2; }
+
+PROJECT_ARG="${1:-$(pwd)}"
+[[ -d "$PROJECT_ARG" ]] || die "project path is not a directory: $PROJECT_ARG"
+PROJECT="$(realpath -- "$PROJECT_ARG")"
+
+MAX_FILES=10000   # auto-init file-count cap (constant per DESIGN.md)
+
+# Already inside a work tree (this path or a parent repo): always allowed,
+# no init.
+if git -C "$PROJECT" rev-parse --git-dir >/dev/null 2>&1; then
+  exit 0
+fi
+
+# Refuse rclone (network) mounts: a project on a network mount is a flaky
+# container bind.
+mount_info="$(findmnt -no FSTYPE,SOURCE -T "$PROJECT" 2>/dev/null || true)"
+if grep -qi 'rclone' <<<"$mount_info"; then
+  die "project is on an rclone mount — refusing to auto-initialize (a network mount is a flaky container bind); move the project to local storage"
+fi
+
+# Capped file count: streaming, bounded — finds file #10001 and exits.
+# find may exit non-zero on unreadable subdirs; tolerate it — the count of
+# readable files is what matters.
+count="$( { find "$PROJECT" -type f 2>/dev/null || true; } | head -n $((MAX_FILES + 1)) | wc -l)"
+if [[ "$count" -gt "$MAX_FILES" ]]; then
+  die "directory too large to auto-initialize as a project; if you intend this as a project, run 'git init' yourself and restart"
+fi
+
+git -C "$PROJECT" init -q
+git -C "$PROJECT" config user.name  "${AGENT_SANDBOX_GIT_NAME:-pi-agent}"
+git -C "$PROJECT" config user.email "${AGENT_SANDBOX_GIT_EMAIL:-agent@localhost}"
+log "auto-initialized git work tree at $PROJECT (identity: pi-agent <agent@localhost>)"

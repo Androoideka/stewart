@@ -123,9 +123,10 @@ Wiring:
 ```
 pi-bolt / pi-durable (pi-agent runtime)
   │  tools: bash | sandbox | elevated-bash
+  │  session start: pishi / the job launcher ──► agent-ensure (project guard)
   ▼
 host (CachyOS, user androoideka, rootless podman)
-  ├─ bash tool ──shellPath──► agent-shell (bash wrapper)
+  ├─ bash tool ──shellPath──► agent-shell (bash wrapper, pure passthrough)
   │                            └─ fence-runner (bash) ──► bwrap
   │                               (ro host, rw project, no net, $HOME masked)
   ├─ sandbox tool ──► sandbox-runner (bash) ──► podman exec ──► container agent-<hash>
@@ -150,12 +151,10 @@ provisioned). No other moving parts.
 
 ## The wrapper (agent-shell, bash, host)
 
-The `bash` tool's `shellPath`. For each command:
-
-1. resolves `$PROJECT` (the tool's cwd — pi starts it in the project);
-2. a lightweight per-project ensure (idempotent, host-side, no network):
-   the VCS guard (below);
-3. `exec fence-runner "$PROJECT" -- "$cmd"`.
+The `bash` tool's `shellPath`. A pure passthrough: for each command it
+resolves `$PROJECT` (the tool's cwd — pi starts it in the project) and
+`exec fence-runner "$PROJECT" -- "$cmd"`. Nothing else — the project guard
+runs once at session start, not per command (below).
 
 Edges:
 
@@ -164,11 +163,14 @@ Edges:
 - A bwrap-level failure is reported as a harness error, never with a fence
   trailer.
 
-**VCS**: before the project's first command, the ensure step ensures the
-project is a git work tree (the check that prevents re-initializing an
-existing repo or nesting one inside a parent repo). If the cwd is already
-inside a work tree, the project is the work tree root — always allowed, no
-init. Otherwise auto-init is guarded:
+**VCS (the project guard — once at session start, not per command)**: the
+launcher runs `agent-ensure <dir>` before starting the agent (pishi for
+interactive sessions; the job launcher for pi-durable) — the working
+directory must be problem-free before the first command. `agent-ensure`
+ensures the project is a git work tree (the check that prevents
+re-initializing an existing repo or nesting one inside a parent repo). If
+the dir is already inside a work tree, the project is the work tree root —
+always allowed, no init. Otherwise auto-init is guarded:
 
 - **refuse rclone mounts** — a project on a network mount is a flaky
   container bind;
@@ -181,7 +183,9 @@ init. Otherwise auto-init is guarded:
 The guard only gates *auto*-init: a manual `git init` makes it a work tree,
 which is always allowed. On init, set a local identity
 (`user.name`/`user.email`, default `pi-agent` / `agent@localhost`) so agent
-commits have an author.
+commits have an author. A session started without the guard degrades
+gracefully: the agent can `git init` itself in the fence (the project is
+rw); the commit/recovery convention just doesn't apply until it does.
 
 ## The fence (the bash tool)
 
@@ -576,9 +580,9 @@ does not touch it. The content:
 - **The fence trailer**: what `[sandbox] …` means; writes outside the
   project → `elevated-bash`; a missing sandbox → the provisioning flow
   above.
-- **Git**: the project is a git work tree (auto-initialized); commit before
-  risky multi-file changes; `git diff` / `git checkout` are the recovery
-  path.
+- **Git**: the project is a git work tree (the launcher auto-inits it at
+  session start; if it isn't one, `git init` yourself); commit before risky
+  multi-file changes; `git diff` / `git checkout` are the recovery path.
 - **Results**: `DENIED` → don't retry the same thing, adapt to the note (a
   denied provisioning means the human rejected the environment — change the
   Containerfile, don't re-issue it identical); a cancelled/timeout result →
@@ -614,7 +618,8 @@ agent-sandbox/
 ├── uninstall.sh
 ├── verify.sh                 # asserts the invariants; CI-runnable
 ├── bin/
-│   ├── agent-shell           # shellPath wrapper (bash tool → fence; per-project ensure)
+│   ├── agent-ensure          # one-shot project guard (session start: git work tree, rclone refuse, file-count cap)
+│   ├── agent-shell           # shellPath wrapper (bash tool → fence; pure passthrough)
 │   ├── fence-runner          # bash: the bwrap fence (the bash tool)
 │   ├── sandbox-runner        # bash: the sandbox tool's runner (podman exec; missing-container recovery)
 │   └── sandbox-provision     # bash: Containerfile lint (--check) + approved build + install + container creation
