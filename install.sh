@@ -198,15 +198,19 @@ install_pi_bolt() {
 install_pi_bolt
 
 # --- 7. provider coalesce (inherit from the main pi, if present) -----------------
-# The sandboxed pi gets the main pi's model registry, and — until the user
-# overrides them in the sandbox settings — its default provider/model/thinking
-# level. auth.json stays per-directory (the local gateway uses a dummy key,
-# so both are empty today).
+# The sandboxed pi gets the main pi's model registry via a symlink (single
+# source of truth — edits to the main models.json are picked up immediately),
+# and — until the user overrides them in the sandbox settings — its default
+# provider/model/thinking level. If the sandbox already has its own
+# models.json, it wins. auth.json stays per-directory (the local gateway
+# uses a dummy key, so both are empty today).
 if [[ "$AGENT_DIR" == "$MAIN_AGENT_DIR" ]]; then
   log "provider: shared agent dir — nothing to coalesce"
+elif [[ -e "$AGENT_DIR/models.json" || -L "$AGENT_DIR/models.json" ]]; then
+  log "provider: sandbox has its own models.json — leaving it"
 elif [[ -f "$MAIN_AGENT_DIR/models.json" ]]; then
-  cp "$MAIN_AGENT_DIR/models.json" "$AGENT_DIR/models.json"
-  log "provider: synced models.json from $MAIN_AGENT_DIR"
+  ln -s "$MAIN_AGENT_DIR/models.json" "$AGENT_DIR/models.json"
+  log "provider: linked models.json from $MAIN_AGENT_DIR"
 else
   warn "provider: no $MAIN_AGENT_DIR/models.json — the sandboxed pi starts with no models (/login or /models)"
 fi

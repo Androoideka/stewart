@@ -44,8 +44,9 @@ three settings keys (surgical merge into the sandbox's **agent directory**,
 The sandboxed pi runs in its own agent directory (`PI_CODING_AGENT_DIR`),
 isolated from any other pi on the machine — a different `settings.json`,
 sessions, and auth. One deliberate exception: the **provider coalesce** —
-install.sh copies the main pi's `models.json` (the model registry) into the
-sandbox's agent directory on every run, and inherits its
+install.sh symlinks the main pi's `models.json` (the model registry) into
+the sandbox's agent directory (single source of truth; the sandbox's own
+`models.json` wins if it has one), and inherits its
 `defaultProvider`/`defaultModel`/`defaultThinkingLevel` the first time
 (only if unset, so the sandbox can later pin its own model without
 install.sh clobbering it). With the local llama-swap gateway that means

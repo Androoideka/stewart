@@ -536,16 +536,18 @@ leaves every other key — theme, compaction, extensions — untouched:
 - `extensions` — loads the tool extension (registers `host-bash`,
   `elevated-bash`).
 
-**Provider coalesce** — one deliberate exception to the isolation: on every
-run, install.sh copies the main pi's `models.json` (the model registry,
-from `~/.pi/agent` by default, overridable via `PI_AGENT_DIR`) into the
-sandbox's agent directory, and inherits `defaultProvider` / `defaultModel` /
-`defaultThinkingLevel` from the main `settings.json` **only if unset** in the
-sandbox's — so the sandbox can later pin its own model without install.sh
-clobbering it. With a local gateway (llama-swap) that means `pi-sandbox`
-works out of the box: same models, no `/login`. `auth.json` stays
-per-directory; with the local gateway both are empty (`apiKey: "local"`
-lives in `models.json`).
+**Provider coalesce** — one deliberate exception to the isolation: the
+sandboxed pi gets the main pi's `models.json` (the model registry, from
+`~/.pi/agent` by default, overridable via `PI_AGENT_DIR`) **by symlink** —
+single source of truth, so edits to the main registry are picked up
+immediately; if the sandbox already has its own `models.json`, it wins.
+install.sh also inherits `defaultProvider` / `defaultModel` /
+`defaultThinkingLevel` from the main `settings.json` **only if unset** in
+the sandbox's — so the sandbox can later pin its own model without
+install.sh clobbering it. With a local gateway (llama-swap) that means
+`pi-sandbox` works out of the box: same models, no `/login`. `auth.json`
+stays per-directory; with the local gateway both are empty (`apiKey:
+"local"` lives in `models.json`).
 
 **Prerequisites** (install.sh checks, installs if missing): podman, bwrap,
 git, sudo, dbus-user-session, pi-bolt (latest release, checksum +
