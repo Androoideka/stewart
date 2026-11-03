@@ -324,7 +324,10 @@ Contract:
   package-lock.json), `RUN @install python -m venv .venv &&
   .venv/bin/pip install -r requirements.txt`. `sandbox-provision` splits
   the file: unmarked lines → the image build; `@install` lines → the
-  install phase. One file, one review.
+  install phase. One file, one review. The marker is repo-owned, not an
+  ecosystem convention (the closest analog is devcontainers'
+  `postCreateCommand`); a separate install file would double the review
+  surface.
 - Lockfiles: installs run from the project's lockfiles, so the approved
   spec names exact versions. If the project has no lockfile, the agent
   resolves and writes one into the project first — the spec is persistent
@@ -354,15 +357,16 @@ Flow:
    sudo): re-runs the lint (log only — the human has already decided),
    composes the build file (the fixed support layer inserted right after
    the `FROM`, before the agent's steps — the file on disk is never
-   modified), `podman build --net slirp4netns` (the build context is
-   minimal by default — the composed Containerfile only — and escalates
-   to the project directory, copied never mounted, only when the file
-   uses `COPY`/`ADD` with local sources), tags the image
-   `agent-<hash>:<spechash>`, runs the `@install` lines in a container
-   from the image (project rw, home dir rw, `--net slirp4netns`, the host
-   user's uid), and creates/recreates the container `agent-<hash>`
-   (`--network=none`, project rw at the same path, home dir rw, keep-id).
-   It prints the image tag and the spechash.
+   modified), `podman build --net slirp4netns` with a minimal build
+   context (the composed Containerfile only — never the project: the
+   image is a toolchain, and project files have no business in it; a
+   `COPY`/`ADD` with a local source fails the build clearly, and the
+   agent fixes the file), tags the image `agent-<hash>:<spechash>`, runs
+   the `@install` lines in a container from the image (project rw, home
+   dir rw, `--net slirp4netns`, the host user's uid), and
+   creates/recreates the container `agent-<hash>` (`--network=none`,
+   project rw at the same path, home dir rw, keep-id). It prints the
+   image tag and the spechash.
 
 Builder network: slirp4netns by default — outbound to registries only,
 which is the builder's job. The mode does not make outbound safe (a
