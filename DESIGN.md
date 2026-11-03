@@ -2,9 +2,12 @@
 
 Sandboxing and host-elevation layer for pi-bolt (interactive agent) and
 pi-durable (background agent), on one host — CachyOS (Arch-based), KDE
-Plasma, x86-64, user `androoideka`, rootless podman. The agent's `bash` tool
-runs in a per-project container; two further harness tools reach the host —
-one fenced, one human-gated.
+Plasma, x86-64, user `androoideka`, rootless podman. The agent's `bash`
+tool runs in a bubblewrap fence on the host: the host as read-only
+reference, the project rw, no network. A per-project container is an
+add-on the agent provisions on demand — from the agent's own Containerfile,
+human-approved, frozen at build time — for toolchains and builds. A third
+tool reaches the host with full access, human-gated.
 
 Products:
 
@@ -21,9 +24,9 @@ Products:
 Repos (two, split by build need):
 
 - **agent-sandbox** (this repo): the provisioning repo — install.sh,
-  wrapper, fence runner, fetch runner, pi extension, container image,
-  settings, prompts, verify. Pure setup + glue: interpreted shell and
-  TypeScript, nothing to compile.
+  wrapper, fence runner, sandbox runner, sandbox provisioner, pi extension,
+  base image, settings, prompts, verify. Pure setup + glue: interpreted
+  shell and TypeScript, nothing to compile.
 - **agent-elevation-gate** (Rust repo): the human-in-the-loop elevation
   core (gate service, waiter, askpass, CLI) — one crate, multiple
   binaries. Built into release binaries by GitHub CI/CD; install.sh never
@@ -38,17 +41,19 @@ inside the container shell:
 
 | Tool | What it is | Where it runs | Control |
 |---|---|---|---|
-| `bash` | the sandbox shell (the default one, just called `bash` in pi) | the container, via podman exec | the container's isolation |
-| `host-bash` | the fenced host shell | the host, inside a bwrap fence | the fence (no approval) |
+| `bash` | the fenced host shell (the default one, just called `bash` in pi) | the host, inside a bwrap fence | the fence (no approval) |
+| `sandbox` | the container shell | the project's container, via podman exec | the container's isolation + the approved image |
 | `elevated-bash` | the unfenced host shell | the host, as the user — or via sudo if the flag is set | the human (the gate) |
 
-`fetch` is not a tool — it is a reserved first word of `host-bash` (see the
-fetch section).
+There is no `fetch` and no reserved words: the agent's autonomous network
+surface is zero. Toolchains and project dependencies live in the
+container's image and in the project's own dirs (node_modules, .venv),
+baked in at provisioning — an approved, human-reviewed event.
 
 Parameters:
 
 - `bash { command }` — the built-in tool, unchanged in shape.
-- `host-bash { command }` — a shell command, run inside the fence.
+- `sandbox { command }` — a shell command, run in the project's container.
 - `elevated-bash { command, sudo, reason }` — `sudo` is a boolean flag
   (default false): when true, the approved command runs via sudo and the
   human's password is supplied through askpass. `reason` is a one-line
@@ -56,12 +61,12 @@ Parameters:
 
 Wiring:
 
-- `bash` is the built-in tool with `shellPath` → the wrapper (the only
-  built-in tool that is active).
-- `host-bash` and `elevated-bash` are registered by a small pi extension
+- `bash` is the built-in tool with `shellPath` → the wrapper → the fence
+  runner (the only built-in tool that is active).
+- `sandbox` and `elevated-bash` are registered by a small pi extension
   (`pi.registerTool()` — the same pattern as the host-shell tools in this
   harness). Each tool's `execute()` spawns the corresponding host-side
-  runner and streams its output back — fence-runner (bash) for host-bash,
+  runner and streams its output back — sandbox-runner (bash) for sandbox,
   the Rust elevation binaries for elevated-bash; the extension is a thin
   adapter.
 - The standard host file tools (`read`, `edit`, `write`, `grep`, `find`,
@@ -72,24 +77,35 @@ Wiring:
 ## Core principles
 
 - **The agent's action surface is exactly three tools, all paths to a
-  shell** — the container, the fenced host, the gated host. Host access is
+  shell** — the fenced host, the container, the gated host. Host access is
   opt-in by tool; everything else simply doesn't exist.
 - **The surface is as much bash as possible.** `read`/`write`/`edit`
   duplicate what bash already does (cat, redirects, sed), so they are not
-  active; even `fetch` is a shell command, not a tool. The shell is the
-  universal tool, and the agent's world is shell-shaped.
-- **Container = default execution context.** `bash` lands in the container;
-  the agent gets the sandbox by default.
-- **Host = read-only reference, except the project.** `host-bash` sees the
+  active. The shell is the universal tool, and the agent's world is
+  shell-shaped.
+- **Fence = default execution context.** `bash` lands in the fence: the
+  host as read-only reference, the project rw, no network, `$HOME`
+  invisible. Fast, stateless, no daemon. Light work — text, git,
+  organization, running what the host already has — never needs a
+  container.
+- **Container = opt-in, provisioned, frozen.** The agent gets a container
+  when it needs an environment the host doesn't have (toolchains,
+  dependencies, isolated builds). It is built from the agent's own
+  Containerfile, human-approved, and then frozen: no runtime installs, no
+  drift. An environment change is a Containerfile change, which is a new
+  approval.
+- **Host = read-only reference, except the project.** `bash` sees the
   project rw, `$HOME` and `/root` masked, everything else read-only; writes
   require `elevated-bash`.
-- **The agent's autonomous network surface is exactly `fetch`** — a
-  reserved first word of `host-bash`, routed to a host-side runner, curated
-  package repos only (fixed, trusted infrastructure). Anything with an
-  agent-chosen peer (arbitrary URLs, git clones) requires `elevated-bash`.
-- **Elevation = human-gated, always visible.** Every host write (and every
-  sudo) crosses the D-Bus gate. The notification shows the exact command,
-  the sudo flag, and the agent's reason — that display is the check.
+- **The agent's autonomous network surface is zero.** No tool reaches the
+  network. The only networked moment in the system is the approved,
+  host-side image build and dependency install (outbound-only, by
+  default). The fence and the runtime container are network-less.
+- **Elevation = human-gated, always visible.** Every host write, every
+  sudo, and every environment provisioning crosses the D-Bus gate. The
+  notification shows the exact command and the agent's reason — for
+  provisioning, the command names the Containerfile the human reads. That
+  display is the check.
 - **A request lives exactly as long as its caller.** Interactive callers
   (pi-bolt tool calls) have a mandatory timeout; background callers
   (pi-durable jobs) don't. When the caller dies — timeout, job kill, crash —
@@ -97,119 +113,89 @@ Wiring:
   caller that will act on the result; there is no such thing as a stale
   pending request you can resolve later.
 - **Each tool is its own crossing, and the fences don't nest.** `bash`
-  crosses into the container at the wrapper; `host-bash` crosses into the
-  host at the fence runner; `elevated-bash` crosses into the host at the
-  gate. An approved command runs with no fence at all — the approval is the
-  control.
+  crosses into the fence at the fence runner; `sandbox` crosses into the
+  container at the podman exec (the image was approved at build time);
+  `elevated-bash` crosses into the host at the gate. An approved command
+  runs with no fence at all — the approval is the control.
 
 ## Component map
 
 ```
 pi-bolt / pi-durable (pi-agent runtime)
-  │  tools: bash | host-bash | elevated-bash
+  │  tools: bash | sandbox | elevated-bash
   ▼
 host (CachyOS, user androoideka, rootless podman)
   ├─ bash tool ──shellPath──► agent-shell (bash wrapper)
-  │                            └─ podman exec --user agent ──► container agent-<hash>
-  ├─ host-bash tool ──► fence-runner (bash) ──► bwrap
-  │                        └─ first word "fetch" ─► fetch-runner (bash) ──► pacman download ──► offline install
+  │                            └─ fence-runner (bash) ──► bwrap
+  │                               (ro host, rw project, no net, $HOME masked)
+  ├─ sandbox tool ──► sandbox-runner (bash) ──► podman exec ──► container agent-<hash>
+  │                                                          (image agent-<hash>:<spechash>, --network=none)
   └─ elevated-bash tool ► elevation-waiter (Rust) ──► D-Bus (system bus) ──► elevation-gate
-                                                                    │
-                            desktop notification ◄──────────────────┘
-                            resolve: notification action, or `elevated` CLI
+                                                                   │
+                         desktop notification ◄────────────────────┘
+                         resolve: notification action, or `elevated` CLI
+
+provisioning (on demand, human-approved):
+  agent writes .sandbox/Containerfile (in the project)
+  agent lints in the fence:  sandbox-provision --check .sandbox/Containerfile
+  agent: elevated-bash { command: "sandbox-provision .sandbox/Containerfile", reason }
+  sandbox-provision (bash, host-side; networked during build/install only)
+    ├─ podman build --net slirp4netns ──► image agent-<hash>:<spechash> (toolchain)
+    └─ podman run   --net slirp4netns, project rw ──► @install steps (npm ci, pip, …)
 ```
 
-One pi extension (thin adapter), one Rust gate service, one container per
-project. No other moving parts.
+One pi extension (thin adapter), one Rust gate service, three host-side
+bash runners, one provisioner, one container per project (when
+provisioned). No other moving parts.
 
 ## The wrapper (agent-shell, bash, host)
 
 The `bash` tool's `shellPath`. For each command:
 
 1. resolves `$PROJECT` (the tool's cwd — pi starts it in the project);
-2. `ensure-container` (idempotent create/start; VCS setup on first run);
-3. `podman exec --user agent -w "$PROJECT" "agent-<hash>" bash -lc "$cmd"`.
+2. a lightweight per-project ensure (idempotent, host-side, no network):
+   the VCS guard (below) and the per-project `AGENTS.md` if absent;
+3. `exec fence-runner "$PROJECT" -- "$cmd"`.
 
 Edges:
 
 - User `!`/`!!` commands use the same resolved shell → they land in the
-  container too. By design.
-- A podman failure (rc 125) is reported as a harness error, never with a
-  fence trailer.
+  fence too. By design.
+- A bwrap-level failure is reported as a harness error, never with a fence
+  trailer.
 
-## The container
+**VCS**: before the project's first command, the ensure step ensures the
+project is a git work tree (the check that prevents re-initializing an
+existing repo or nesting one inside a parent repo). If the cwd is already
+inside a work tree, the project is the work tree root — always allowed, no
+init. Otherwise auto-init is guarded:
 
-- **Image**: pinned **archlinux** base (the official image, matching the
-  host; rolling, so pinned by digest in the Dockerfile) + git, ripgrep,
-  pacman, python + pip + user `agent` (uid/gid 1000, home `/home/agent`,
-  shell `/bin/bash`). Toolchains (base-devel, cmake, node, cargo, …)
-  arrive via `fetch` at runtime and persist with the container.
-- **Name**: `agent-<hash>`, `hash = sha256(realpath(project path))[:12]` —
-  one named, persistent container per project. `realpath` first: a
-  symlinked path must not create a second container for the same project.
-- **Runs as**: the image's `agent` user (uid/gid 1000), via
-  `--userns=keep-id` + `podman exec --user agent`. keep-id maps the host
-  user's uid to itself inside the container, so files the agent creates in
-  the project are owned by the host user (uid 1000) — editable from the
-  host, and git sees the same owner from both sides (no dubious-ownership).
-  Container root (mapped to a host subuid) is used only for the fetch
-  install step, which touches only container-internal paths. Assumption:
-  the host user is uid 1000 (true on this host); if not, `ensure-container`
-  falls back to `--user $(id -u)` — keep-id still makes ownership correct,
-  just without a named user.
-- **Volumes**: the project at the **same absolute path** (rw); the project's
-  package cache (a host dir, ro, at `/var/cache/agent-pkgs`); nothing else.
-- **Network**: none (`--network=none`). The agent's only autonomous network
-  path is `fetch`; other network access requires `elevated-bash`.
-- **Lifecycle / drift**: `ensure-container` is idempotent and called per
-  command. The container is persistent, not disposable: its state is allowed
-  to **drift** (installed packages, build artifacts, experiments) — that is
-  the rationale for per-project named containers. Reproducing a project's
-  environment is the project's concern (its own manifests), not the
-  system's; the system pins only the base image and this repo. Recreation is
-  explicit (base image change) or after container loss.
-- **VCS**: before the project's first command, `ensure-container` ensures
-  the project is a git work tree (the check that prevents re-initializing an
-  existing repo or nesting one inside a parent repo). If the cwd is already
-  inside a work tree, the project is the work tree root — always allowed,
-  no init. Otherwise auto-init is guarded:
-  - **refuse rclone mounts** — a project on a network mount is a flaky
-    container bind;
-  - **capped file count** — a streaming count capped at 10,000 (a constant
-    in the script; worst case bounded — it finds file #10001 and exits).
-    Over the cap, refuse: "directory too large to auto-initialize as a
-    project; if you intend this as a project, run `git init` yourself and
-    restart".
-  The guard only gates *auto*-init: a manual `git init` makes it a work
-  tree, which is always allowed. On init, set a local identity
-  (`user.name`/`user.email`, default `pi-agent` / `agent@localhost`) so
-  agent commits have an author.
+- **refuse rclone mounts** — a project on a network mount is a flaky
+  container bind;
+- **capped file count** — a streaming count capped at 10,000 (a constant
+  in the script; worst case bounded — it finds file #10001 and exits).
+  Over the cap, refuse: "directory too large to auto-initialize as a
+  project; if you intend this as a project, run `git init` yourself and
+  restart".
 
-## host-bash: the fence runner (bash)
+The guard only gates *auto*-init: a manual `git init` makes it a work tree,
+which is always allowed. On init, set a local identity
+(`user.name`/`user.email`, default `pi-agent` / `agent@localhost`) so agent
+commits have an author.
 
-The `host-bash` tool → `fence-runner` (bash). Wrapping a command in
-bubblewrap is simple argv construction — ~40 lines, fail-closed: the command
-is one opaque array element (no interpolation), a mountinfo parse bug can
-only mangle a read-only bind (bwrap errors on a bad source path and the
-command doesn't run), and the only writable bind (the project) never comes
-from mountinfo. The Rust repo stays named after the mechanism; the fence
-isn't the mechanism.
+## The fence (the bash tool)
+
+The `bash` tool → `agent-shell` → `fence-runner` (bash). Wrapping a command
+in bubblewrap is simple argv construction — ~40 lines, fail-closed: the
+command is one opaque array element (no interpolation), a mountinfo parse
+bug can only mangle a read-only bind (bwrap errors on a bad source path and
+the command doesn't run), and the only writable bind (the project) never
+comes from mountinfo.
 
 Input: a command string from the tool call. The runner wraps it as
 `bash -c <string>` inside the bwrap namespace — the agent's exact command
 (pipes, redirects, all of it) is interpreted by the shell inside the fence;
 the runner never re-parses it.
-
-**Reserved first word: `fetch`.** If the command's first word is `fetch`,
-the fence-runner does not invoke bwrap — it execs the fetch-runner
-(host-side, networked) with the remaining words. `fetch` never enters the
-namespace, and the routing is one line in the fence-runner. This is what
-keeps the harness surface at three shell tools while `fetch` stays the only
-autonomous network path: the fence itself has no network
-(`--unshare-net`), so `curl`, `wget`, `git clone` from `host-bash` all die
-— only the routed `fetch` reaches the network. Only a bare leading `fetch`
-routes; `sudo fetch …` or `cd x && fetch …` land in the fence and fail
-(fail-closed).
 
 Policy (hardcoded):
 
@@ -237,6 +223,11 @@ Policy (hardcoded):
 - user: the caller's own uid — bwrap's unprivileged user namespace maps it
   into the namespace; no setuid binary anywhere in the system.
 
+The fence is **stateless**: the project rw at its real path plus a fresh
+`/tmp` per command, and nothing else persists. That is the point — the
+fence is a view of the host, not an environment. Anything that needs state
+or tooling is the container's job.
+
 Output: the command's stdout/stderr and exit code, plus a one-line trailer
 when stderr shows a fence-caused failure — matched on the stderr pattern
 **regardless of exit code**, so a permission failure mid-chain (where a
@@ -252,44 +243,158 @@ model the boundary instead of leaving it to discover raw EROFS errors.
 Patterns: `Read-only file system`, `Permission denied`, `Operation not
 permitted`, `Network is unreachable`, `Seccomp`, `AppArmor`, exit code 126.
 
-## fetch: package installs (a host-bash command, host-side)
+## The sandbox (the container)
 
-The agent runs `fetch jq` from `host-bash`; the fence-runner routes it to
-`fetch-runner` (bash), which downloads host-side, autonomously (no
-approval), into the project's package cache (a host dir mounted **ro** into
-the container at `/var/cache/agent-pkgs`), then installs **offline** in the
-container. One call, end to end:
+- **When it exists**: only after provisioning (below). A `sandbox` command
+  before provisioning fails with a clear error that names the flow (write
+  `.sandbox/Containerfile`, request elevation).
+- **Image**: built by `sandbox-provision` from the agent's Containerfile.
+  The agent picks the base — there is no standard base; the `FROM` is line
+  1 of the file the human reviews, visible by construction. The local
+  image store is shared across projects, so a common base (node:22,
+  python:3.12, …) is pulled once and reused. The provisioner appends a
+  fixed, documented **support layer** at build time (below) — the harness
+  floor, currently bash (the tool execs `bash -c` inside).
+- **Name**: container `agent-<hash>`, `hash = sha256(realpath(project
+  path))[:12]` — one named container per project. `realpath` first: a
+  symlinked path must not create a second container for the same project.
+  Image `agent-<hash>:<spechash>`, `spechash = sha256(Containerfile + the
+  project's standard lockfiles, if present + the provisioner version)` —
+  the lockfile list is fixed and documented (package-lock.json,
+  requirements.txt, uv.lock, Cargo.lock, go.sum), and the provisioner
+  version is in the hash because the support layer is versioned with it.
+  Same spec → same image → no rebuild; coming back to a project days later
+  costs zero approvals if the spec didn't change.
+- **Runs as**: the host user's own uid, via `--userns=keep-id` +
+  `podman exec --user $(id -u)` — no named user, any base image. keep-id
+  maps the host user's uid to itself inside the container, so files the
+  agent creates in the project are owned by the host user — editable from
+  the host, and git sees the same owner from both sides (no
+  dubious-ownership). The image's own user entries are irrelevant; a
+  numeric uid is enough for every tool that matters.
+- **Volumes**: the project at the **same absolute path** (rw); a
+  per-project **home dir** (a host dir, owned by the host user, bound at
+  `/home/agent` with `HOME` set) for tool caches (`~/.npm`, `~/.cache`,
+  …) — any base image needs a writable `$HOME`, and the base may not
+  provide one. Nothing else. Project dependencies (node_modules, .venv,
+  …) live **in the project** — installed there at provisioning, visible
+  and rm-able from the host. The home dir is disposable cache, not state:
+  the environment's source of truth is the Containerfile + lockfiles.
+- **Network**: none (`--network=none`), ever. The runtime container has no
+  network.
+- **Frozen, not drifting**: the environment is what the approved
+  Containerfile says it is. No runtime installs (no network, no fetch), no
+  drift. A new dependency is a Containerfile change, which is a
+  re-provision, which is a new approval — the gate re-arms on every
+  environment change by construction, and there is no slow accretion of
+  unreviewed state.
+- **Recovery**: the container is disposable; the image + Containerfile are
+  the environment. `sandbox-runner` recreates a missing container from the
+  existing image (same approved spec — no new approval); a missing image
+  is a re-provision (a new approval).
 
-`fetch <pkg> [<pkg> …]` → host-side `pacman -S --downloadonly`
-(signature-verified) into the cache → `podman exec --user root … pacman -U
---noconfirm <exact files just downloaded>` (container root for the package
-DB; touches only container-internal paths, never the project). Install the
-exact file list fetch downloaded, not the whole cache — rolling versions
-can skew, and a stale file in the cache would conflict.
+## Provisioning (sandbox-provision, host-side, approved)
 
-Package names are opaque args to pacman — no shell interpretation at any
-step, so a hostile name is just a pacman failure. After `fetch jq`, `jq`
-is available in the agent's `bash`. Python packages: most are in the Arch
-repos as `python-<name>` (same command); a PyPI-only package is
-`elevated-bash` territory (pip with network, approved).
+The agent's environment is declarative: a plain **Containerfile** in the
+project (`.sandbox/Containerfile`), written by the agent, reviewed by the
+human, built by `sandbox-provision`. No new manifest format — the
+Containerfile is the ecosystem's declarative environment format (the same
+shape as devcontainers), and the reviewer reads them daily.
 
-`fetch` is the agent's only **autonomous** network path, and it is
-deliberately narrow: the distro's curated package repos only (Arch) —
-fixed, trusted infrastructure, not agent-chosen peers. Curated registries
-are a reasonable trust boundary for unattended operation: a malicious agent
-can't point `fetch` at untrusted code the way it could with an arbitrary
-URL. (Honest caveat: registry supply-chain risk is reduced, not eliminated —
-a compromised package or dependency can still land.)
+Contract:
 
-Everything else that needs network — downloading a tarball, `git clone`,
-`curl` to an arbitrary host — is **not** `fetch`. Those go through
-`elevated-bash`: approved, host-side, full network, full access. A git clone
-lands in the project (the shared rw volume) so the container can use it.
+- `FROM` whatever the agent decides (line 1 of the review). The harness
+  floor is bash — the provisioner's support layer ensures it (installs it
+  via the base's package manager if missing; fails the build with a clear
+  error if the base has neither bash nor a known package manager).
+- Toolchain lines: ordinary `RUN` steps (`pacman -S nodejs npm`, rustup,
+  …) — baked into the image, run as root at build time, container-internal
+  only.
+- Dependency lines: `RUN @install <cmd>` — a provisioning-time step, run
+  with the project mounted rw at its real path, as the agent user
+  (keep-id), outbound network (slirp). The convention is for project
+  dependencies: `RUN @install npm ci` (from the project's
+  package-lock.json), `RUN @install python -m venv .venv &&
+  .venv/bin/pip install -r requirements.txt`. `sandbox-provision` splits
+  the file: unmarked lines → the image build; `@install` lines → the
+  install phase. One file, one review.
+- Lockfiles: installs run from the project's lockfiles, so the approved
+  spec names exact versions. If the project has no lockfile, the agent
+  resolves and writes one into the project first — the spec is persistent
+  and diffable, and the spechash covers it.
 
-Pre-provisioning a container (before the agent starts) runs `fetch-runner`
-directly on the host — it is a host-side script, no separate CLI.
+Flow:
+
+1. The agent writes/updates `.sandbox/Containerfile`.
+2. The agent lints it **in the fence**: `sandbox-provision --check
+   .sandbox/Containerfile`. `--check` is pure text processing (no network,
+   no writes, no podman) — it runs inside the fence, because the
+   provisioner installs to `/usr/local/bin` (a system path, visible ro in
+   the fence; the only component that needs one, for exactly this reason).
+   It prints a summary (base image, step count, the `@install` lines) and
+   flags steps that fetch from the network (`curl`, `wget`, `git clone`,
+   `ADD http…`). The flags are for the human's eyes, not a gate: the agent
+   fixes what it can, and anything left flagged is what the human reviews.
+3. The agent requests: `elevated-bash { command: "sandbox-provision
+   .sandbox/Containerfile", reason: "node 22 + project deps for the build" }`.
+   The notification shows the exact command and the reason; the human reads
+   the Containerfile in the project (a host file — the human has the host)
+   and approves or denies.
+4. `sandbox-provision` (host-side, as the user, rootless podman — no
+   sudo): re-runs the lint (log only — the human has already decided),
+   `podman build --net slirp4netns` (the build context is copied into the
+   build container, never bind-mounted; the fixed support layer is
+   appended to the agent's file in the build context only — the file on
+   disk is never modified), tags the image `agent-<hash>:<spechash>`,
+   runs the `@install` lines in a container from the image (project rw,
+   home dir rw, `--net slirp4netns`, the host user's uid), and
+   creates/recreates the container `agent-<hash>` (`--network=none`,
+   project rw at the same path, home dir rw, keep-id). It prints the
+   image tag and the spechash.
+
+Builder network: slirp4netns by default — outbound to registries only,
+which is the builder's job. The mode does not make outbound safe (a
+malicious install script can exfiltrate the build context through either
+mode; the review is the control for that) — it removes what the job
+doesn't need: the host's own TCP services (sshd, dev servers) and the LAN.
+The unix sockets (podman, D-Bus) are unreachable either way — they are
+filesystem objects, not network. The fence already draws this exact line
+(masking `/run` is documented as security, not just function); the builder
+gets the network version of the same rule. `--net host` is a documented
+override for networks where slirp misbehaves (DNS, proxy): the approval
+gate is the primary control, the net mode is depth, not the wall.
+
+Why approval is per-environment, not per-install: the human's review is the
+dependency set — a short Containerfile, exact versions via lockfiles —
+once, before it is baked in. That is a specific, reviewable approval:
+versus a networked container (a blanket trust — whatever the agent
+downloads, forever, unseen) and versus per-install approvals (a queue of
+transactions). After approval, builds flow offline; the environment is
+frozen; the next change re-arms the gate.
+
+pi-durable: provisioning is just an elevation call — spawned as a job,
+approvable hours later, the build runs on approval. No special path.
+
+## fetch: retired
+
+The old design's `fetch` (a reserved first word of `host-bash`, host-side
+pacman download + offline container install, the agent's only autonomous
+network path) is gone. Its function — getting packages into the agent's
+environment — is the Containerfile's `RUN` and `RUN @install` lines,
+behind approval. What disappears: the reserved-word routing in
+fence-runner, the fetch-runner binary, the project package-cache dir and
+its ro volume, and the host-repos-vs-container-repos skew (installs now
+happen inside the project's own container, from the repos that base image
+itself uses — exact match by construction). The design's network surface shrinks from "one curated
+autonomous path" to zero.
 
 ## Elevation: the gate
+
+The gate's traffic is two classes: host writes (`touch ~/x`,
+`sudo systemctl …`) and environment provisioning (`sandbox-provision …`).
+Same machinery, same lifetime rules; the difference is what the human
+reviews — a command line, or a command line plus the Containerfile it
+names.
 
 ### Model
 
@@ -397,25 +502,34 @@ pending set.
 
 ## Security notes
 
-- **Boundary #1 (agent → container)**: podman's own isolation (user
-  namespace, separate fs, `--network=none`); the agent runs as a non-root
-  container user (`agent`, keep-id). The wrapper is the only door; the
-  standard host file tools are not active, so no tool bypasses the
-  container.
-- **Boundary #2 (agent → host read)**: bwrap via the fence runner (read-only
+- **Boundary #1 (agent → host read)**: bwrap via the fence runner (read-only
   mounts of every real mount point, masked `$HOME`/`/root`, project rw, own
   user+pid+ipc+uts+cgroup+net namespaces). Runs as the user's own uid in an
   unprivileged user namespace — no setuid anywhere in the system.
+- **Boundary #2 (agent → container)**: podman's own isolation (user
+  namespace, separate fs, `--network=none`); the agent runs as the host
+  user's uid via keep-id (non-root). The image is human-approved at build
+  time (the agent's Containerfile + the fixed support layer), and the
+  runtime is frozen (no network, no installs) — the approved surface is
+  the running surface.
 - **Boundary #3 (agent → host write)**: the D-Bus gate. No writes to the
   host happen without a human resolution. An approved command runs as the
   user with full access and no fence — or as root via sudo when the agent
   flagged it — the approval is the only control, so the notification must
   show the exact command, the sudo flag, and the reason.
-- **Network**: the agent's autonomous network surface is exactly `fetch`
-  (a reserved first word of `host-bash`, routed to a host-side runner,
-  curated repos only). The container and the fence are network-less. Any
-  other network access (arbitrary URLs, git clones) goes through
-  `elevated-bash` — approved, host-side, full network.
+- **Network**: the agent's autonomous network surface is zero. The fence
+  and the runtime container are network-less. The only networked component
+  is the host-side builder during an approved provisioning: outbound-only
+  by default (slirp4netns), build context copied not mounted, no host
+  sockets. A malicious install script (the real supply-chain risk) executes
+  in the build/install container with that surface; what is promoted is the
+  image and the project's own dep dirs, both inspectable after the fact
+  (`podman history`, layer diff; node_modules/.venv are plain files in the
+  project). Exfiltration of project files to the internet is possible
+  during a build — the controls are the review (the Containerfile +
+  lockfiles are the spec; the human approves what goes in) and the fact
+  that the build is a one-shot, visible, host-side event, not a standing
+  capability.
 - **The agent cannot self-approve**: the tools expose only `Request`;
   `Resolve` is a separate method restricted by system-bus policy to the
   human user; the container has no system-bus socket. The only way to
@@ -432,26 +546,37 @@ pending set.
 
 ## System prompt (AGENTS.md)
 
-`ensure-container` writes a per-project `AGENTS.md` into the project if
-absent (never overwritten). It teaches the model the world:
+The wrapper's ensure step writes a per-project `AGENTS.md` into the project
+if absent (never overwritten). It teaches the model the world:
 
-- **World**: your `bash` runs in a container with the same paths; no
-  network. `host-bash` is the host, read-only outside the project, no
-  network, `$HOME` invisible — a command that needs `$HOME` or writes
-  outside the project must go through `elevated-bash`. `elevated-bash` is
-  the host with full access, human-approved: pass a one-line `reason`, set
-  `sudo: true` only when the command actually needs root, and expect the
-  call to block until the human decides. `fetch <packages>` (run via
-  `host-bash`) installs packages from the Arch repos without approval — it
-  is the only command that reaches the network.
-- **The fence trailer**: what `[sandbox] …` means; re-run the failing
-  segment via `elevated-bash` with a reason.
+- **World**: your `bash` runs in a fence on the host: the host is read-only
+  reference (system files, docs, data disks), the project is rw at its real
+  path, no network, `$HOME` invisible, `/tmp` fresh per command. Light work
+  lives here: text, git, organization, running what the host already has.
+  `sandbox` runs in the project's container (when provisioned): toolchains
+  and builds; no network at runtime; project deps (node_modules, .venv)
+  live in the project. `elevated-bash` is the host with full access,
+  human-approved: pass a one-line `reason`, set `sudo: true` only when the
+  command actually needs root, and expect the call to block until the human
+  decides.
+- **The sandbox flow**: need a toolchain or dependency the host doesn't
+  have → write/update `.sandbox/Containerfile` (pick a base image;
+  toolchain lines via the base's package manager; project deps as
+  `RUN @install` lines from the project's lockfiles — write lockfiles into
+  the project if absent) → `sandbox-provision --check .sandbox/Containerfile`
+  (in the fence) → `elevated-bash { command: "sandbox-provision
+  .sandbox/Containerfile", reason }` → expect the call to block until the
+  human reads the Containerfile and decides.
+- **The fence trailer**: what `[sandbox] …` means; writes outside the
+  project → `elevated-bash`; a missing sandbox → the provisioning flow
+  above.
 - **Git**: the project is a git work tree (auto-initialized); commit before
   risky multi-file changes; `git diff` / `git checkout` are the recovery
   path.
-- **Results**: `DENIED` → don't retry the same thing, adapt to the note; a
-  cancelled/timeout result → the request died with its caller, re-issue if
-  still needed.
+- **Results**: `DENIED` → don't retry the same thing, adapt to the note (a
+  denied provisioning means the human rejected the environment — change the
+  Containerfile, don't re-issue it identical); a cancelled/timeout result →
+  the request died with its caller, re-issue if still needed.
 
 ## Failure modes
 
@@ -463,9 +588,12 @@ absent (never overwritten). It teaches the model the world:
 | Notification dismissed / action lost | `elevated` CLI path; re-issue re-notifies |
 | sudo password wrong / askpass cancelled | command fails at the password prompt; failure captured and returned to the agent |
 | Orphaned in-container process (tool timeout) | persists until container stop; sandboxed, acceptable |
-| podman down | wrapper fails loudly; no fence trailer |
+| podman down | `sandbox` fails loudly; `bash` (the fence) is unaffected — no podman dependency |
 | Burst of requests | one notification each; `elevated list` is the queue view |
-| Fetch fails (registry down, version gone) | agent reports it; container keeps working with what it has |
+| Provisioning denied | denial + reason returned to the agent; no image built; the agent adapts the Containerfile (a denied environment is not re-issued identical) |
+| Provisioning build fails (registry down, bad step) | error returned to the agent; the agent fixes the Containerfile and re-requests — a fresh approval, and the human sees the changed file |
+| Container lost (crash, manual stop) | `sandbox-runner` recreates it from the existing image (same approved spec, no new approval) |
+| Image lost / project renamed | `sandbox` fails with the provisioning flow; re-provision from the (still-present) Containerfile — a new approval; old images/containers orphaned (gc: open question) |
 
 ## Provisioning: two repos, zero-build install
 
@@ -480,15 +608,13 @@ agent-sandbox/
 ├── uninstall.sh
 ├── verify.sh                 # asserts the invariants; CI-runnable
 ├── bin/
-│   ├── agent-shell           # shellPath wrapper (bash tool → container)
-│   ├── ensure-container      # container + VCS (with guards) + cache-dir lifecycle
-│   ├── fence-runner          # bash: the bwrap fence (host-bash tool); routes first word "fetch"
-│   └── fetch-runner          # bash: pacman download + offline install (the fetch command)
-├── extension/                # the pi extension (TS): registers host-bash, elevated-bash
+│   ├── agent-shell           # shellPath wrapper (bash tool → fence; per-project ensure)
+│   ├── fence-runner          # bash: the bwrap fence (the bash tool)
+│   ├── sandbox-runner        # bash: the sandbox tool's runner (podman exec; missing-container recovery)
+│   └── sandbox-provision     # bash: Containerfile lint (--check) + approved build + install + container creation
+├── extension/                # the pi extension (TS): registers sandbox, elevated-bash
 ├── systemd/
 │   └── elevation-gate.service
-├── container/
-│   └── Dockerfile            # pinned archlinux digest + stock tools + user agent (uid 1000)
 ├── pi/
 │   └── settings.json         # the sandbox keys (applied surgically)
 └── prompts/
@@ -532,82 +658,99 @@ compaction, packages — untouched:
 - `defaultTools: ["bash"]` — only the built-in `bash` is active; the
   standard host file tools (`read`, `edit`, `write`, `grep`, `find`, `ls`)
   are off, so no host-file path bypasses the sandbox.
-- `extensions` — loads the tool extension (registers `host-bash`,
+- `extensions` — loads the tool extension (registers `sandbox`,
   `elevated-bash`).
 
 **Prerequisites** (install.sh checks, installs if missing): podman, bwrap,
-git, sudo, dbus-user-session, pi-bolt (latest release, checksum +
-signature verified, installed to `~/.pi-bolt` with a link in
+slirp4netns, git, sudo, dbus-user-session, pi-bolt (latest release,
+checksum + signature verified, installed to `~/.pi-bolt` with a link in
 `~/.local/bin`). The gate binaries are
 not a prerequisite — install.sh downloads the latest release from
-agent-elevation-gate's releases.
+agent-elevation-gate's releases. `sandbox-provision` installs to
+`/usr/local/bin` (one sudo step at install time; it must be visible in the
+fence for `--check`).
 
 **Build order** (each step independently testable):
 
-1. Container image + `ensure-container` + `agent-shell` + pi settings +
-   `AGENTS.md` → agent runs sandboxed, `bash` only.
-2. Extension + `fence-runner` → `host-bash` works (ro `/`, rw project, no
-   net, trailer).
-3. Gate binaries (latest-release download) + `elevated` CLI + the extension's
+1. Fence path: `agent-shell` + `fence-runner` + pi settings + `AGENTS.md`
+   → agent runs, `bash` = fence only.
+2. Gate binaries (latest-release download) + `elevated` CLI + the extension's
    `elevated-bash` → elevation round-trip, including the `sudo` flag.
-4. `fetch` routing in fence-runner + `fetch-runner` (host-side download +
-   offline install).
-5. `verify.sh` end-to-end.
+3. `sandbox-provision` + `sandbox-runner` + the extension's `sandbox`
+   tool → the provisioning round-trip (Containerfile → `--check` →
+   elevation → build + install → container), including the denied path.
+4. `verify.sh` end-to-end.
 
 ## Verification checklist
 
-1. **Container default**: `echo hi` via the `bash` tool lands in the
-   container (verify with a marker file in the project; confirm the command
-   did not touch the host; the marker file is owned by the host user —
-   keep-id).
+1. **Fence default**: `echo hi` via the `bash` tool lands in the fence
+   (host userland; a marker file in the project is writable, owned by the
+   host user); `ls /` works; `touch /etc/x` fails with the read-only
+   trailer; `curl` fails (no network); `ls $HOME` fails (masked); `/tmp`
+   is writable and fresh per command.
 2. **Tool surface**: the agent's active tools are exactly `bash`,
-   `host-bash`, `elevated-bash` — no `fetch` tool, and
+   `sandbox`, `elevated-bash` — no `fetch`, and
    `read`/`edit`/`write` are not active.
-3. **host-bash**: `ls /` works; `touch /tmp/x` fails with the read-only
-   trailer; `curl` fails (no network); `ls $HOME` fails (ENOENT or empty);
-   the project is visible at its real path and writable.
-4. **fetch**: `host-bash "fetch jq"` downloads into the project's cache and
-   the container installs it offline; `jq` works in the `bash` tool (the
-   only autonomous network path); `host-bash "curl …"` fails (fence has no
-   network); `host-bash "sudo fetch jq"` fails (only a bare leading
-   `fetch` routes).
-5. **Elevation, interactive (pi-bolt)**: `elevated-bash { command: "touch
+3. **Sandbox, unprovisioned**: a `sandbox` command fails with the
+   provisioning-flow error (names `.sandbox/Containerfile` + the elevation
+   call).
+4. **Provisioning round-trip**: the agent writes `.sandbox/Containerfile`;
+   `sandbox-provision --check` runs in the fence (summary + flags);
+   `elevated-bash { command: "sandbox-provision .sandbox/Containerfile",
+   reason: … }` triggers a desktop notification showing the exact command +
+   reason; approving builds the image (verify the tag
+   `agent-<hash>:<spechash>`), runs the `@install` lines (verify
+   node_modules/.venv in the project, owned by the host user), creates the
+   container, and `sandbox` works.
+5. **Provisioning, denied**: denying returns the denial + reason to the
+   agent; no image is built; no container.
+6. **Frozen environment**: inside the sandbox, `npm install` / `pip install`
+   fail (no network); the only path to a new dependency is a Containerfile
+   change + re-provision.
+7. **Runtime isolation**: the sandbox has no network (`curl` fails); the
+   project is visible rw at its real path; a file the agent creates is
+   owned by the host user (keep-id).
+8. **Elevation, interactive (pi-bolt)**: `elevated-bash { command: "touch
    ~/test", reason: … }` triggers a desktop notification showing the exact
    command + reason; the tool call blocks; approving runs the command
    (verify the file); denying returns the denial + reason to the agent. With
    no resolution, the tool timeout kills the waiter; the gate cancels the
    request (visible as cancelled in `elevated list`); the stale
    notification's actions now error. Re-issuing creates a fresh request.
-6. **Elevation, sudo flag**: `elevated-bash { command: "systemctl restart
+9. **Elevation, sudo flag**: `elevated-bash { command: "systemctl restart
    foo", sudo: true, reason: … }` → the notification shows the sudo flag;
    approving triggers the askpass prompt; the human's password is fed; the
    command runs as root.
-7. **Elevation, background (pi-durable)**: an elevation call is spawned as a
-   job that runs the waiter; the agent continues working; the request lives
-   as long as the job; killing the job cancels the request; approving hours
-   later resolves the job.
-8. **Phone surface**: from a different terminal as the human user,
-   `elevated list` shows the pending request; `elevated resolve <id>
-   approve` resolves it; the waiter (or job) receives the result.
-9. **No self-approval**: from the agent's context, attempt to call
-   `Resolve` — no bus socket / policy denial.
-10. **Statelessness**: kill the container, run any command —
-    `ensure-container` recreates it and the command works.
-11. **Fence correctness**: the fence runner's bwrap argv for a sample
+10. **Elevation, background (pi-durable)**: an elevation call is spawned as
+    a job that runs the waiter; the agent continues working; the request
+    lives as long as the job; killing the job cancels the request;
+    approving hours later resolves the job.
+11. **Phone surface**: from a different terminal as the human user,
+    `elevated list` shows the pending request; `elevated resolve <id>
+    approve` resolves it; the waiter (or job) receives the result.
+12. **No self-approval**: from the agent's context, attempt to call
+    `Resolve` — no bus socket / policy denial.
+13. **Statelessness**: stop the container, run a `sandbox` command —
+    `sandbox-runner` recreates it from the image and the command works (no
+    approval); delete the image too — the command fails with the
+    provisioning flow.
+14. **Fence correctness**: the fence runner's bwrap argv for a sample
     command is inspectable (log it at debug level); verify mounts,
     namespaces, and user match the policy.
-12. **Gate restart**: with a pending request, kill the gate; the live waiter
+15. **Gate restart**: with a pending request, kill the gate; the live waiter
     fails with a clear error; systemd restarts the gate; re-issuing works.
 
 ## Open questions
 
-- **Host repos vs container repos**: the host is CachyOS (Arch-based, but
-  its own repos and build flags); the container is the official archlinux
-  image. Host-side `pacman -S --downloadonly` pulls from the host's repos —
-  verify that CachyOS-built packages install cleanly into the archlinux
-  container (same package format and dependency names; different CPU build
-  flags). If they don't, download via a throwaway networked archlinux
-  container (same image as the real container, exact repo/DB match) instead.
+- **Image GC**: re-provisioning leaves old `spechash` images; a renamed
+  project dir orphans the container + images (new hash). A `gc` reconciling
+  `agent-<hash>` images/containers against existing project paths and the
+  current `.sandbox/Containerfile` hash; not v1.
+- **Notification enrichment for provisioning (v2)**: the waiter
+  special-casing the `sandbox-provision` first word to attach the `--check`
+  summary (base, step count, flags) to the notification — the human sees
+  the lint without opening the file. The file itself remains the review;
+  this is a focus aid.
 - **askpass mechanism**: D-Bus Secret Service vs a notification with a reply
   path vs kdialog. v1 picks one; askpass itself is v1 (the `sudo` flag needs
   it).
@@ -618,8 +761,5 @@ agent-elevation-gate's releases.
   surface (it's just a CLI). A mobile app would talk to the same D-Bus
   interface over a tunnel (e.g. tailscale + a small D-Bus-over-HTTP shim).
   Not v1.
-- **Support tools** (in-container editor, etc.): intentionally deferred —
-  build them when it's clear the agent needs them.
-- **Renamed project dir**: orphans the container + cache (new hash). A
-  `gc` reconciling `agent-<hash>` containers and cache dirs against
-  existing project paths; not v1.
+- **Builder network override**: `--net host` documented for networks where
+  slirp misbehaves (DNS, proxy); the default stays slirp.
