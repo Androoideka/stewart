@@ -256,9 +256,12 @@ permitted`, `Network is unreachable`, `Seccomp`, `AppArmor`, exit code 126.
   The agent picks the base — there is no standard base; the `FROM` is line
   1 of the file the human reviews, visible by construction. The local
   image store is shared across projects, so a common base (node:22,
-  python:3.12, …) is pulled once and reused. The provisioner appends a
-  fixed, documented **support layer** at build time (below) — the harness
-  floor, currently bash (the tool execs `bash -c` inside).
+  python:3.12, …) is pulled once and reused. The provisioner inserts a
+  fixed, documented **support layer** right after the `FROM`, before the
+  agent's steps (below) — the harness floor, currently bash (the tool
+  execs `bash -c` inside); placed first so it runs as root by default, so
+  the agent's own steps can rely on bash, and so the agent's final `USER`
+  is preserved.
 - **Name**: container `agent-<hash>`, `hash = sha256(realpath(project
   path))[:12]` — one named container per project. `realpath` first: a
   symlinked path must not create a second container for the same project.
@@ -339,6 +342,9 @@ Flow:
    flags steps that fetch from the network (`curl`, `wget`, `git clone`,
    `ADD http…`). The flags are for the human's eyes, not a gate: the agent
    fixes what it can, and anything left flagged is what the human reviews.
+   The agent carries the summary into the elevation request's `reason`
+   (shown in the notification), so the human sees the lint context at the
+   gate without opening the file — the file remains the review.
 3. The agent requests: `elevated-bash { command: "sandbox-provision
    .sandbox/Containerfile", reason: "node 22 + project deps for the build" }`.
    The notification shows the exact command and the reason; the human reads
@@ -346,15 +352,17 @@ Flow:
    and approves or denies.
 4. `sandbox-provision` (host-side, as the user, rootless podman — no
    sudo): re-runs the lint (log only — the human has already decided),
-   `podman build --net slirp4netns` (the build context is copied into the
-   build container, never bind-mounted; the fixed support layer is
-   appended to the agent's file in the build context only — the file on
-   disk is never modified), tags the image `agent-<hash>:<spechash>`,
-   runs the `@install` lines in a container from the image (project rw,
-   home dir rw, `--net slirp4netns`, the host user's uid), and
-   creates/recreates the container `agent-<hash>` (`--network=none`,
-   project rw at the same path, home dir rw, keep-id). It prints the
-   image tag and the spechash.
+   composes the build file (the fixed support layer inserted right after
+   the `FROM`, before the agent's steps — the file on disk is never
+   modified), `podman build --net slirp4netns` (the build context is
+   minimal by default — the composed Containerfile only — and escalates
+   to the project directory, copied never mounted, only when the file
+   uses `COPY`/`ADD` with local sources), tags the image
+   `agent-<hash>:<spechash>`, runs the `@install` lines in a container
+   from the image (project rw, home dir rw, `--net slirp4netns`, the host
+   user's uid), and creates/recreates the container `agent-<hash>`
+   (`--network=none`, project rw at the same path, home dir rw, keep-id).
+   It prints the image tag and the spechash.
 
 Builder network: slirp4netns by default — outbound to registries only,
 which is the builder's job. The mode does not make outbound safe (a
@@ -575,8 +583,9 @@ does not touch it. The content:
   `RUN @install` lines from the project's lockfiles — write lockfiles into
   the project if absent) → `sandbox-provision --check .sandbox/Containerfile`
   (in the fence) → `elevated-bash { command: "sandbox-provision
-  .sandbox/Containerfile", reason }` → expect the call to block until the
-  human reads the Containerfile and decides.
+  .sandbox/Containerfile", reason: "<purpose> — <the --check summary: base,
+  step count, @install lines, flags>" }` → expect the call to block until
+  the human reads the Containerfile and decides.
 - **The fence trailer**: what `[sandbox] …` means; writes outside the
   project → `elevated-bash`; a missing sandbox → the provisioning flow
   above.
@@ -757,11 +766,12 @@ fence for `--check`).
   project dir orphans the container + images (new hash). A `gc` reconciling
   `agent-<hash>` images/containers against existing project paths and the
   current `.sandbox/Containerfile` hash; not v1.
-- **Notification enrichment for provisioning (v2)**: the waiter
-  special-casing the `sandbox-provision` first word to attach the `--check`
-  summary (base, step count, flags) to the notification — the human sees
-  the lint without opening the file. The file itself remains the review;
-  this is a focus aid.
+- **Notification enrichment for provisioning (v2)**: the summary already
+  reaches the gate via the `reason` field (the agent composes it from the
+  `--check` output). v2 option: the waiter special-casing the
+  `sandbox-provision` first word to attach the `--check` summary itself —
+  automatic, not reliant on the agent composing it. The file remains the
+  review; this is a focus aid.
 - **askpass mechanism**: D-Bus Secret Service vs a notification with a reply
   path vs kdialog. v1 picks one; askpass itself is v1 (the `sudo` flag needs
   it).
