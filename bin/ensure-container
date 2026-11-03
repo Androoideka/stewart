@@ -63,8 +63,11 @@ ensure_vcs() {
   fi
 
   # Capped file count: streaming, bounded — finds file #10001 and exits.
+  # find may exit non-zero on unreadable subdirs (e.g. /tmp/systemd-private-*);
+  # tolerate it — the count of readable files is what matters, and with
+  # pipefail+set -e a raw failure would kill the script silently.
   local count
-  count="$(find "$PROJECT" -type f 2>/dev/null | head -n $((MAX_FILES + 1)) | wc -l)"
+  count="$( { find "$PROJECT" -type f 2>/dev/null || true; } | head -n $((MAX_FILES + 1)) | wc -l)"
   if [[ "$count" -gt "$MAX_FILES" ]]; then
     die "directory too large to auto-initialize as a project; if you intend this as a project, run 'git init' yourself and restart"
   fi

@@ -134,7 +134,7 @@ check_tool_surface() {
 import json, os, sys
 repo = sys.argv[1]
 path = os.path.expanduser(os.environ.get(
-    "AGENT_SANDBOX_AGENT_DIR", "~/.pi/agent-sandbox") + "/settings.json")
+    "AGENT_SANDBOX_AGENT_DIR", "~/.pi/agent") + "/settings.json")
 if not os.path.exists(path):
     print(f"  {path} not found — run install.sh first")
     sys.exit(0)

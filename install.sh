@@ -18,8 +18,8 @@
 #      release Ed25519-signed — see README "Trust steps")
 #   7. provider coalesce: sync models.json + inherit default provider/model
 #      from ~/.pi/agent (only if present; the sandbox can override afterwards)
-#   8. settings: the three sandbox keys, applied surgically to
-#      the sandbox's agent directory (every other key untouched, backup kept)
+#   8. settings: the three sandbox keys, applied surgically to the agent
+#      directory — shared with your main pi by default (backup kept)
 
 set -euo pipefail
 
@@ -27,12 +27,13 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="$HOME/.local/bin"
 ASSETS_DIR="$HOME/.local/share/agent-sandbox"
 IMAGE="${AGENT_SANDBOX_IMAGE:-agent-sandbox/base:local}"
-# The agent directory holds settings/auth/sessions for the sandboxed pi.
-# Isolated from ~/.pi/agent by default so an existing pi install is untouched;
-# set AGENT_SANDBOX_AGENT_DIR="$HOME/.pi/agent" to adopt the shared file instead.
-AGENT_DIR="${AGENT_SANDBOX_AGENT_DIR:-$HOME/.pi/agent-sandbox}"
+# The agent directory holds settings/auth/sessions for pi. By default it's
+# your main pi's dir (~/.pi/agent) — the sandboxed pi IS your pi: one config,
+# one session history. Set AGENT_SANDBOX_AGENT_DIR to an isolated dir instead.
+AGENT_DIR="${AGENT_SANDBOX_AGENT_DIR:-$HOME/.pi/agent}"
 SETTINGS_FILE="$AGENT_DIR/settings.json"
-# The main pi's agent dir — the provider coalesce (step 7) inherits from it.
+# The main pi's agent dir — the provider coalesce (step 7) inherits from it
+# (a no-op in the default shared-dir mode).
 MAIN_AGENT_DIR="${PI_AGENT_DIR:-$HOME/.pi/agent}"
 
 # External components — latest release + SHA256SUMS-verified (README "Trust steps"):
@@ -271,11 +272,11 @@ else:
 PYEOF
 
 # --- 9. launcher (pi-sandbox) ----------------------------------------------------------------
-# Runs pi with the sandbox agent directory (isolated settings/auth/sessions).
+# Runs pi with the sandbox's agent directory (your main ~/.pi/agent by default).
 # Prefers pi-bolt once it is installed; plain pi works too.
 cat > "$BIN_DIR/pi-sandbox" <<EOF
 #!/usr/bin/env bash
-# pi-sandbox — launch pi with the agent-sandbox agent directory.
+# pi-sandbox — launch pi with the sandbox's agent directory.
 export PI_CODING_AGENT_DIR="$AGENT_DIR"
 if command -v pi-bolt >/dev/null 2>&1; then exec pi-bolt "\$@"; fi
 exec pi "\$@"
