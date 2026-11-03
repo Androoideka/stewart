@@ -515,13 +515,11 @@ release's installer, which is itself fetched from the release and
 checksum-verified against the same SHA256SUMS before it runs; a signature
 that does not verify stops the install).
 
-**Settings contract** — install.sh owns exactly these keys in the agent
-directory, which is **your main pi's dir by default** (`~/.pi/agent` — the
-sandboxed pi is your pi: one settings, one session history, one model
-registry; `AGENT_SANDBOX_AGENT_DIR` points at an isolated dir instead,
-e.g. `~/.pi/agent-sandbox`). It creates the file if absent, updates only
-these keys, leaves every other key — theme, compaction, packages —
-untouched:
+**Settings contract** — install.sh owns exactly these keys in your main
+pi's agent directory (`~/.pi/agent` — the sandboxed pi is your pi: one
+settings, one session history, one model registry). It creates the file
+if absent, updates only these keys, leaves every other key — theme,
+compaction, packages — untouched:
 
 ```json
 {
@@ -536,17 +534,6 @@ untouched:
   are off, so no host-file path bypasses the sandbox.
 - `extensions` — loads the tool extension (registers `host-bash`,
   `elevated-bash`).
-
-**Provider coalesce** (isolated mode only) — when `AGENT_SANDBOX_AGENT_DIR`
-points at a dir other than the main one, the sandboxed pi gets the main
-pi's `models.json` (the model registry, from `~/.pi/agent` by default,
-overridable via `PI_AGENT_DIR`) **by symlink** — single source of truth,
-so edits to the main registry are picked up immediately; if the isolated
-dir already has its own `models.json`, it wins. install.sh also inherits
-`defaultProvider` / `defaultModel` / `defaultThinkingLevel` from the main
-`settings.json` **only if unset** in the isolated dir — so it can later pin
-its own model without install.sh clobbering it. In the default shared-dir
-mode the step is a no-op: there is one registry and one set of defaults.
 
 **Prerequisites** (install.sh checks, installs if missing): podman, bwrap,
 git, sudo, dbus-user-session, pi-bolt (latest release, checksum +

@@ -37,22 +37,16 @@ cd agent-sandbox
 rootless `registries.conf` (if absent) → the digest-pinned container image
 (rebuilt only when the Dockerfile changes) → scripts + assets → the gate
 (latest-release binaries + system user + systemd unit + D-Bus policy) → pi-bolt
-(the **latest release**, see Trust steps) → the provider coalesce → the
-three settings keys (surgical merge into the **agent directory** — your
+(the **latest release**, see Trust steps) → the three settings keys (surgical merge into the **agent directory** — your
 main `~/.pi/agent` by default) → the `pi-sandbox` launcher.
 
-The sandboxed pi **is your pi**: by default it uses your main agent
-directory (`~/.pi/agent`) — one `settings.json`, one session history, one
-model registry, no duplicated setup. install.sh adds the three contract
-keys to your `settings.json` (surgical, file-level backup on change);
-everything else that's yours — packages, theme, provider config — is
-untouched. `pi-sandbox` just sets `PI_CODING_AGENT_DIR` to that dir and
-execs pi-bolt. To run an **isolated** sandboxed pi instead (separate
-settings/sessions/auth), run install.sh with
-`AGENT_SANDBOX_AGENT_DIR=~/.pi/agent-sandbox` — the provider coalesce then
-symlinks your main `models.json` into the isolated dir and inherits
-`defaultProvider`/`defaultModel`/`defaultThinkingLevel` (only if unset),
-so it still works out of the box.
+The sandboxed pi **is your pi**: it uses your main agent directory
+(`~/.pi/agent`) — one `settings.json`, one session history, one model
+registry, no duplicated setup. install.sh adds the three contract keys to
+your `settings.json` (surgical, file-level backup on change); everything
+else that's yours — packages, theme, provider config — is untouched.
+`pi-sandbox` just sets `PI_CODING_AGENT_DIR` to that dir and execs
+pi-bolt.
 
 ## Running the sandboxed pi
 
@@ -187,7 +181,6 @@ inactive — the agent reaches the host only through the two extension tools.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AGENT_SANDBOX_AGENT_DIR` | `~/.pi/agent` | the sandboxed pi's agent dir (settings/sessions/auth); set to an isolated dir (e.g. `~/.pi/agent-sandbox`) to run a separate pi |
 | `AGENT_SANDBOX_IMAGE` | `agent-sandbox/base:local` | the container image name |
 | `AGENT_SANDBOX_CACHE_ROOT` | `~/.cache/agent-sandbox` | per-project cache root |
 | `AGENT_SANDBOX_FETCH_SOURCE` | `container` | `container` (throwaway networked arch container) or `host` (host pacman, needs the NOPASSWD rule) |

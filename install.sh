@@ -16,10 +16,8 @@
 #   5. gate: latest-release binaries + system user + systemd unit + D-Bus policy
 #   6. pi-bolt: the latest release (installer + binary checksum-verified,
 #      release Ed25519-signed — see README "Trust steps")
-#   7. provider coalesce: sync models.json + inherit default provider/model
-#      from ~/.pi/agent (only if present; the sandbox can override afterwards)
-#   8. settings: the three sandbox keys, applied surgically to the agent
-#      directory — shared with your main pi by default (backup kept)
+#   7. settings: the three sandbox keys, applied surgically to your main
+#      pi's agent directory (~/.pi/agent; backup kept)
 
 set -euo pipefail
 
@@ -27,14 +25,10 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="$HOME/.local/bin"
 ASSETS_DIR="$HOME/.local/share/agent-sandbox"
 IMAGE="${AGENT_SANDBOX_IMAGE:-agent-sandbox/base:local}"
-# The agent directory holds settings/auth/sessions for pi. By default it's
-# your main pi's dir (~/.pi/agent) — the sandboxed pi IS your pi: one config,
-# one session history. Set AGENT_SANDBOX_AGENT_DIR to an isolated dir instead.
-AGENT_DIR="${AGENT_SANDBOX_AGENT_DIR:-$HOME/.pi/agent}"
+# The agent directory is your main pi's dir (~/.pi/agent) — the sandboxed
+# pi IS your pi: one config, one session history, one model registry.
+AGENT_DIR="$HOME/.pi/agent"
 SETTINGS_FILE="$AGENT_DIR/settings.json"
-# The main pi's agent dir — the provider coalesce (step 7) inherits from it
-# (a no-op in the default shared-dir mode).
-MAIN_AGENT_DIR="${PI_AGENT_DIR:-$HOME/.pi/agent}"
 
 # External components — latest release + SHA256SUMS-verified (README "Trust steps"):
 GATE_REPO="${AGENT_SANDBOX_GATE_REPO:-}"  # the Rust gate repo; unset until it exists (that step is skipped)
@@ -198,29 +192,11 @@ install_pi_bolt() {
 }
 install_pi_bolt
 
-# --- 7. provider coalesce (inherit from the main pi, if present) -----------------
-# The sandboxed pi gets the main pi's model registry via a symlink (single
-# source of truth — edits to the main models.json are picked up immediately),
-# and — until the user overrides them in the sandbox settings — its default
-# provider/model/thinking level. If the sandbox already has its own
-# models.json, it wins. auth.json stays per-directory (the local gateway
-# uses a dummy key, so both are empty today).
-if [[ "$AGENT_DIR" == "$MAIN_AGENT_DIR" ]]; then
-  log "provider: shared agent dir — nothing to coalesce"
-elif [[ -e "$AGENT_DIR/models.json" || -L "$AGENT_DIR/models.json" ]]; then
-  log "provider: sandbox has its own models.json — leaving it"
-elif [[ -f "$MAIN_AGENT_DIR/models.json" ]]; then
-  ln -s "$MAIN_AGENT_DIR/models.json" "$AGENT_DIR/models.json"
-  log "provider: linked models.json from $MAIN_AGENT_DIR"
-else
-  warn "provider: no $MAIN_AGENT_DIR/models.json — the sandboxed pi starts with no models (/login or /models)"
-fi
-
-# --- 8. settings (surgical merge) -----------------------------------------------------------
-python3 - "$REPO_DIR" "$SETTINGS_FILE" "$MAIN_AGENT_DIR" <<'PYEOF'
+# --- 7. settings (surgical merge) -----------------------------------------------------------
+python3 - "$REPO_DIR" "$SETTINGS_FILE" <<'PYEOF'
 import json, os, sys
 
-repo, path, main_agent_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+repo, path = sys.argv[1], sys.argv[2]
 data = {}
 if os.path.exists(path):
     with open(path) as f:
@@ -242,17 +218,6 @@ for k, v in contract.items():
         data[k] = v
         changed.append(k)
 
-# Inherit provider defaults from the main agent dir — only if unset here, so
-# the sandbox can override them afterwards without install.sh clobbering.
-main_settings = os.path.join(main_agent_dir, "settings.json")
-if os.path.exists(main_settings):
-    with open(main_settings) as f:
-        main = json.load(f)
-    for k in ("defaultProvider", "defaultModel", "defaultThinkingLevel"):
-        if k in main and k not in data:
-            data[k] = main[k]
-            changed.append(k + " (inherited)")
-
 os.makedirs(os.path.dirname(path), exist_ok=True)
 if changed:
     backup = None
@@ -271,7 +236,7 @@ else:
     print("install: settings: already up to date")
 PYEOF
 
-# --- 9. launcher (pi-sandbox) ----------------------------------------------------------------
+# --- 8. launcher (pi-sandbox) ----------------------------------------------------------------
 # Runs pi with the sandbox's agent directory (your main ~/.pi/agent by default).
 # Prefers pi-bolt once it is installed; plain pi works too.
 cat > "$BIN_DIR/pi-sandbox" <<EOF

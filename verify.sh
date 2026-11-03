@@ -133,8 +133,7 @@ check_tool_surface() {
   if err="$(python3 - "$REPO_DIR" <<'PYEOF'
 import json, os, sys
 repo = sys.argv[1]
-path = os.path.expanduser(os.environ.get(
-    "AGENT_SANDBOX_AGENT_DIR", "~/.pi/agent") + "/settings.json")
+path = os.path.expanduser("~/.pi/agent/settings.json")
 if not os.path.exists(path):
     print(f"  {path} not found — run install.sh first")
     sys.exit(0)

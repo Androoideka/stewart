@@ -16,8 +16,8 @@ set -euo pipefail
 BIN_DIR="$HOME/.local/bin"
 ASSETS_DIR="$HOME/.local/share/agent-sandbox"
 CACHE_ROOT="$HOME/.cache/agent-sandbox"
-# Must match install.sh's default (or the user's AGENT_SANDBOX_AGENT_DIR).
-AGENT_DIR="${AGENT_SANDBOX_AGENT_DIR:-$HOME/.pi/agent}"
+# Must match install.sh's default.
+AGENT_DIR="$HOME/.pi/agent"
 SETTINGS_FILE="$AGENT_DIR/settings.json"
 
 log() { echo "uninstall: $*"; }
@@ -98,12 +98,6 @@ if changed:
 else:
     print("uninstall: settings: nothing to remove")
 PYEOF
-fi
-
-# --- agent dir (never the shared main dir) ----------------------------------------------------
-if [[ "$AGENT_DIR" != "$HOME/.pi/agent" ]]; then
-  rm -rf "$AGENT_DIR"
-  log "removed $AGENT_DIR"
 fi
 
 echo
