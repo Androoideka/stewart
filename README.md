@@ -35,10 +35,10 @@ cd agent-sandbox
 `install.sh` needs nothing compiled. It does, in order: prerequisites →
 rootless `registries.conf` (if absent) → the digest-pinned container image
 (rebuilt only when the Dockerfile changes) → scripts + assets → the gate
-(pinned binaries + system user + systemd unit + D-Bus policy) → pi-bolt →
-the three settings keys (surgical merge into the sandbox's **agent
-directory**, `~/.pi/agent-sandbox/settings.json` by default) → the
-`pi-sandbox` launcher.
+(pinned binaries + system user + systemd unit + D-Bus policy) → pi-bolt
+(the **latest release**, see PINS) → the three settings keys (surgical
+merge into the sandbox's **agent directory**, `~/.pi/agent-sandbox/settings.json`
+by default) → the `pi-sandbox` launcher.
 
 The sandboxed pi runs in its own agent directory (`PI_CODING_AGENT_DIR`),
 isolated from any other pi on the machine — a different `settings.json`,
@@ -49,15 +49,15 @@ are migrating an existing pi over to the sandbox), run install.sh with
 ## Running the sandboxed pi
 
 ```sh
-pi-sandbox            # launches pi (or pi-bolt, once installed) with the
+pi-sandbox            # launches pi-bolt (installed by install.sh) with the
                       # sandbox agent directory; cd into a project first
 ```
 
-The host needs a `pi` or `pi-bolt` on PATH (the existing distrobox pi works
-fine from the host side only if its binary is reachable — the normal setup
-is a host install: `npm i -g @earendil-works/pi-coding-agent`, which needs
-node on the host). The host pi talks to the same rootless podman and the
-same project directories; nothing else is shared with other pi installs.
+pi-bolt is the AOT-compiled pi — one native executable, no node needed on
+the host. The host pi-bolt talks to the same rootless podman and the same
+project directories; nothing else is shared with other pi installs.
+A plain `pi` (node) also works if you prefer it — `pi-sandbox` uses
+pi-bolt when present, otherwise `pi`.
 
 ## Layout
 
@@ -75,7 +75,8 @@ prompts/AGENTS.md       the agent's "your world" brief (copied per project)
 install.sh / uninstall.sh / verify.sh
 ```
 
-Installed to: `~/.local/bin/` (scripts + `pi-sandbox` + waiter/askpass/elevated/pi-bolt),
+Installed to: `~/.local/bin/` (scripts + `pi-sandbox` + waiter/askpass/elevated + the `pi-bolt` link),
+`~/.pi-bolt/` (pi-bolt, from its own release installer),
 `~/.local/share/agent-sandbox/` (extension + prompts),
 `~/.pi/agent-sandbox/` (the sandbox's agent dir: settings, sessions, auth),
 `~/.cache/agent-sandbox/<hash>/pkgs/` (per-project package cache),
@@ -84,12 +85,21 @@ Installed to: `~/.local/bin/` (scripts + `pi-sandbox` + waiter/askpass/elevated/
 
 ## PINS
 
-`install.sh`'s PINS block names the two external components (repo + tag);
-each is fetched as `<name>-<tag>-x86_64-gnu.tar.gz` plus `SHA256SUMS` from
-the GitHub release and checksum-verified before install. Until the pins are
-set, those steps are skipped with a notice (host-bash works; elevated-bash
-does not). The gate release must ship four binaries: `elevation-gate`,
+The gate is the only pinned component: `install.sh`'s PINS block names its
+GitHub repo + release tag; it is fetched as
+`agent-elevation-gate-<tag>-x86_64-gnu.tar.gz` plus `SHA256SUMS` from the
+release and checksum-verified before install. Until the pins are set, that
+step is skipped with a notice (host-bash works; elevated-bash does not).
+The gate release must ship four binaries: `elevation-gate`,
 `elevation-waiter`, `elevated-askpass`, `elevated`.
+
+pi-bolt is deliberately **not** pinned — install.sh always takes the latest
+release from `opensec-git/Pi-Bolt`. Trust comes from the release's own
+signing instead: the release's `install.sh` (fetched and checksum-verified
+against the release's `SHA256SUMS` before it runs) verifies the binary's
+SHA-256 and the release's Ed25519 signature; a signature that does not
+verify stops the install. Re-running install.sh upgrades pi-bolt to the
+then-latest release (the upstream installer handles upgrades + rollback).
 
 ## Gate binary contract
 
@@ -173,7 +183,6 @@ inactive — the agent reaches the host only through the two extension tools.
 | `AGENT_SANDBOX_ENSURE_CONTAINER` | `~/.local/bin/ensure-container` | the wrapper's ensure script |
 | `AGENT_SANDBOX_DEBUG_LOG` | unset | fence-runner appends its full bwrap argv here |
 | `AGENT_SANDBOX_GATE_REPO` / `_TAG` | unset | the gate's GitHub repo + release tag (install.sh PINS) |
-| `AGENT_SANDBOX_PI_BOLT_REPO` / `_TAG` | unset | pi-bolt's GitHub repo + release tag (install.sh PINS) |
 
 ## Troubleshooting
 

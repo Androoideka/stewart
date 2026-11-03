@@ -14,9 +14,10 @@
 #   3. container image (digest-pinned; rebuilt only when the Dockerfile changes)
 #   4. scripts → ~/.local/bin, assets (extension, prompts) → ~/.local/share/agent-sandbox
 #   5. gate: pinned binaries + system user + systemd unit + D-Bus policy
-#   6. pi-bolt: pinned release (or already on PATH)
+#   6. pi-bolt: the latest release (installer + binary checksum-verified,
+#      release Ed25519-signed — see the PINS note)
 #   7. settings: the three sandbox keys, applied surgically to
-#      ~/.pi/agent/settings.json (every other key untouched, backup kept)
+#      the sandbox's agent directory (every other key untouched, backup kept)
 
 set -euo pipefail
 
@@ -37,8 +38,15 @@ die()  { echo "install: ERROR: $*" >&2; exit 1; }
 # ============================================================================
 # PINS — the trust steps (see DESIGN.md "Zero-build ethos").
 #
-# Every binary install.sh fetches is pinned here and verified against the
-# release's SHA256SUMS. Bump deliberately.
+# The gate is the only pinned component: install.sh fetches it as a prebuilt
+# artifact verified against the release's SHA256SUMS. Bump deliberately.
+#
+# pi-bolt is deliberately NOT pinned: install.sh always takes the latest
+# release, and trust comes from the release's own signed checksums instead
+# (its installer verifies the binary's SHA-256 and the release's Ed25519
+# signature; a signature that does not verify stops the install). The
+# installer script itself is fetched from the release and verified against
+# the same SHA256SUMS before it is run.
 #
 # Set via env (AGENT_SANDBOX_*) or fill in the defaults below once the
 # repos/releases exist. Until set, the corresponding steps are skipped
@@ -46,8 +54,7 @@ die()  { echo "install: ERROR: $*" >&2; exit 1; }
 # ============================================================================
 GATE_REPO="${AGENT_SANDBOX_GATE_REPO:-}"        # e.g. "org/agent-elevation-gate"
 GATE_TAG="${AGENT_SANDBOX_GATE_TAG:-}"          # e.g. "v0.1.0"
-PI_BOLT_REPO="${AGENT_SANDBOX_PI_BOLT_REPO:-}"  # e.g. "org/pi-bolt"
-PI_BOLT_TAG="${AGENT_SANDBOX_PI_BOLT_TAG:-}"    # e.g. "v0.1.0"
+PI_BOLT_REPO="opensec-git/Pi-Bolt"              # upstream; always the latest release
 
 # --- sanity -------------------------------------------------------------------
 [[ "$(uname -s)" == "Linux" ]] || die "Linux only"
@@ -176,26 +183,26 @@ install_gate() {
 }
 install_gate
 
-# --- 6. pi-bolt --------------------------------------------------------------------------
+# --- 6. pi-bolt (always the latest release) ---------------------------------------------
+# Delegated to the installer shipped in the release itself: it resolves
+# "latest", auto-selects the CPU variant (AVX2 vs baseline), verifies the
+# binary's SHA-256 against the release's SHA256SUMS and the release's
+# Ed25519 signature, and handles upgrades with rollback. We verify the
+# installer script against the same SHA256SUMS before running it.
 install_pi_bolt() {
-  if command -v pi-bolt >/dev/null 2>&1; then
-    log "pi-bolt: already on PATH ($(command -v pi-bolt))"
-    return 0
-  fi
-  if [[ -z "$PI_BOLT_REPO" || -z "$PI_BOLT_TAG" ]]; then
-    warn "pi-bolt: not on PATH and pins unset — set AGENT_SANDBOX_PI_BOLT_REPO + AGENT_SANDBOX_PI_BOLT_TAG (see the PINS block)"
-    return 0
-  fi
-  local base="https://github.com/${PI_BOLT_REPO}/releases/download/${PI_BOLT_TAG}"
-  local artifact="pi-bolt-${PI_BOLT_TAG}-x86_64-gnu.tar.gz"
-  local tmp
+  local tmp base
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' RETURN
-  log "downloading pi-bolt ${PI_BOLT_REPO}@${PI_BOLT_TAG}"
-  fetch_verified "$base/$artifact" "$base/SHA256SUMS" "$tmp/$artifact"
-  tar -xzf "$tmp/$artifact" -C "$tmp"
-  install -m 755 "$tmp/pi-bolt" "$BIN_DIR/pi-bolt"
-  log "installed pi-bolt to $BIN_DIR/pi-bolt"
+  base="https://github.com/${PI_BOLT_REPO}/releases/latest/download"
+  log "pi-bolt: fetching the latest release installer ($PI_BOLT_REPO)"
+  curl -fsSL --retry 3 -o "$tmp/install.sh" "$base/install.sh" \
+    || die "pi-bolt: could not download the release installer"
+  curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" \
+    || die "pi-bolt: could not download the release checksums"
+  (cd "$tmp" && grep -F " install.sh" SHA256SUMS | sha256sum -c -) \
+    || die "pi-bolt: installer checksum verification failed"
+  log "pi-bolt: installing (or updating) pi-bolt from the latest release"
+  PIBOLT_YES=1 PIBOLT_EXTENSIONS=no sh "$tmp/install.sh"
 }
 install_pi_bolt
 
@@ -264,8 +271,4 @@ echo "  tool surface: bash (container) | host-bash (fenced) | elevated-bash (hum
 echo "  next: ./verify.sh"
 if [[ -z "$GATE_REPO" || -z "$GATE_TAG" ]]; then
   echo "  note: elevation not installed yet (gate pins unset) — host-bash works, elevated-bash will not."
-fi
-if ! command -v pi-bolt >/dev/null 2>&1 && ! command -v pi >/dev/null 2>&1; then
-  echo "  note: no pi or pi-bolt on PATH yet — install one (npm i -g @earendil-works/pi-coding-agent"
-  echo "        needs node on the host; or wait for the pinned pi-bolt release) and pi-sandbox will pick it up."
 fi

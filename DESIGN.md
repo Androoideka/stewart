@@ -503,17 +503,23 @@ CI builds on tag → x86-64-gnu artifacts → GitHub release with SHA256SUMS.
 newer glibc.)
 
 **Zero-build ethos**: install.sh never compiles. Everything it uses is
-ready when used — scripts from this repo, and pinned prebuilt binaries
-downloaded with checksum verification (the gate binaries from
-agent-elevation-gate's releases, pi-bolt from its pinned release).
-"Reproducible by repo" spans both repos: this repo pins the component
-repo's tag + checksums, exactly as it pins the pi-bolt release — the same
-trust step.
+ready when used — scripts from this repo, and prebuilt binaries downloaded
+with verification: the gate binaries from agent-elevation-gate's releases
+(pinned tag + SHA256SUMS — this repo pins the component repo's tag +
+checksums), and pi-bolt from the **latest release** of opensec-git/Pi-Bolt
+(no pin by decision: trust comes from the release's own signing — the
+binary's SHA-256 and the release's Ed25519 signature, checked by the
+release's installer, which is itself fetched from the release and
+checksum-verified against the same SHA256SUMS before it runs; a signature
+that does not verify stops the install).
 
-**Settings contract** — install.sh owns exactly these keys in
-`~/.pi/agent/settings.json` (creates the file if absent, updates only these
-keys, leaves every other key — theme, compaction, extensions, provider
-defaults — untouched):
+**Settings contract** — install.sh owns exactly these keys in the
+sandbox's agent directory (`~/.pi/agent-sandbox/settings.json` by default;
+the dir is isolated via `PI_CODING_AGENT_DIR` so an existing pi install is
+untouched — `AGENT_SANDBOX_AGENT_DIR="$HOME/.pi/agent"` adopts the shared
+file instead). It creates the file if absent, updates only these keys,
+leaves every other key — theme, compaction, extensions, provider
+defaults — untouched:
 
 ```json
 {
@@ -530,8 +536,9 @@ defaults — untouched):
   `elevated-bash`).
 
 **Prerequisites** (install.sh checks, installs if missing): podman, bwrap,
-git, sudo, dbus-user-session, pi-bolt (pinned release, verified against the
-release's SHA256SUMS, installed to `~/.local/bin`). The gate binaries are
+git, sudo, dbus-user-session, pi-bolt (latest release, checksum +
+signature verified, installed to `~/.pi-bolt` with a link in
+`~/.local/bin`). The gate binaries are
 not a prerequisite — install.sh downloads the pinned tag from
 agent-elevation-gate's releases.
 

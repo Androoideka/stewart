@@ -40,6 +40,11 @@ for f in agent-shell ensure-container fence-runner fetch-runner pi-sandbox \
 done
 log "removed scripts and gate user binaries from $BIN_DIR"
 
+# --- pi-bolt (upstream layout: ~/.pi-bolt + the pi-bolt link) --------------------------------
+rm -f "$BIN_DIR/pi-bolt"
+rm -rf "$HOME/.pi-bolt"
+log "removed pi-bolt (link + ~/.pi-bolt)"
+
 # --- assets + cache ---------------------------------------------------------------------------
 rm -rf "$ASSETS_DIR"
 rm -rf "$CACHE_ROOT"
