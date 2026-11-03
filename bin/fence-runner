@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# fence-runner — the host-bash tool's host-side runner (see DESIGN.md).
+# fence-runner — the `bash` tool's host-side runner (the fence; see DESIGN.md).
 #
 # Usage:  fence-runner <project-path> -- <command>
 #
@@ -24,10 +24,8 @@
 #   - the caller's own uid (bwrap's unprivileged user namespace maps it
 #     into the namespace); no setuid binary anywhere in the system
 #
-# Reserved first word: `fetch`. A bare leading `fetch` routes to
-# fetch-runner (host-side, networked) instead of bwrap — only a bare
-# leading fetch routes; `sudo fetch …` or `cd x && fetch …` land in the
-# fence and fail (fail-closed).
+# There are no reserved words: every command lands in the fence (the
+# agent's autonomous network surface is zero).
 #
 # Fail-closed: the command is one opaque argv element (no interpolation);
 # a mountinfo parse bug can only mangle a read-only bind (bwrap errors on
@@ -52,20 +50,7 @@ COMMAND="$*"
 [[ -d "$PROJECT_ARG" ]] || die "project path is not a directory: $PROJECT_ARG"
 PROJECT="$(realpath -- "$PROJECT_ARG")"
 
-FETCH_RUNNER="${AGENT_SANDBOX_FETCH_RUNNER:-$HOME/.local/bin/fetch-runner}"
 DEBUG_LOG="${AGENT_SANDBOX_DEBUG_LOG:-}"
-
-# --- reserved first word: fetch --------------------------------------------------
-# One whitespace-delimited token, no shell interpretation.
-FIRST_WORD="${COMMAND%%[[:space:]]*}"
-if [[ "$FIRST_WORD" == "fetch" ]]; then
-  REST="${COMMAND#"$FIRST_WORD"}"
-  REST="${REST#"${REST%%[![:space:]]*}"}"   # trim leading whitespace
-  [[ -n "$REST" ]] || die "fetch: no packages specified (usage: fetch <pkg> [<pkg> …])"
-  # Remaining words are opaque args to fetch-runner (→ pacman): no shell.
-  read -r -a PKGS <<< "$REST"
-  exec "$FETCH_RUNNER" --project "$PROJECT" -- "${PKGS[@]}"
-fi
 
 # --- build the bwrap argv ----------------------------------------------------------
 BWRAP=(bwrap
@@ -176,6 +161,14 @@ set +e
 RC=$?
 set -e
 cat "$ERR_FILE" >&2
+
+# bwrap-level failure (the fence could not start — bwrap's own error lines,
+# not the command's): a harness error, never a fence trailer. (Heuristic:
+# bwrap prefixes its own errors with "bwrap: ".)
+if grep -qE '^bwrap: ' "$ERR_FILE"; then
+  echo "[sandbox] bwrap failure — the fence could not start (harness error, not a command failure)" >&2
+  exit "$RC"
+fi
 
 # Fence-caused failure trailer: matched on the stderr pattern regardless of
 # exit code (a mid-chain permission failure can end with rc 0).
