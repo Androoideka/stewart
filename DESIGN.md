@@ -25,7 +25,7 @@ Repos (two, split by build need):
 
 - **agent-sandbox** (this repo): the provisioning repo — install.sh,
   wrapper, fence runner, sandbox runner, sandbox provisioner, pi extension,
-  base image, settings, prompts, verify. Pure setup + glue: interpreted
+  settings, prompts, verify. Pure setup + glue: interpreted
   shell and TypeScript, nothing to compile.
 - **agent-elevation-gate** (Rust repo): the human-in-the-loop elevation
   core (gate service, waiter, askpass, CLI) — one crate, multiple
@@ -154,7 +154,7 @@ The `bash` tool's `shellPath`. For each command:
 
 1. resolves `$PROJECT` (the tool's cwd — pi starts it in the project);
 2. a lightweight per-project ensure (idempotent, host-side, no network):
-   the VCS guard (below) and the per-project `AGENTS.md` if absent;
+   the VCS guard (below);
 3. `exec fence-runner "$PROJECT" -- "$cmd"`.
 
 Edges:
@@ -544,10 +544,16 @@ pending set.
   fenced. The settings contract installs only the tool extension; auditing
   which pre-existing extensions stay installed is the user's decision.
 
-## System prompt (AGENTS.md)
+## System prompt (global, user-managed)
 
-The wrapper's ensure step writes a per-project `AGENTS.md` into the project
-if absent (never overwritten). It teaches the model the world:
+The world description lives in the user's global system prompt — the
+`SYSTEM.md` in the pi agent directory (`~/.pi/agent`), loaded as the system
+prompt for every session. The sandbox writes nothing into project trees:
+the sandboxed pi is the user's pi (one settings, one session history), so
+every session runs with the sandbox's tools, and one global prompt covers
+all of them. The repo ships the world description as reference content
+(`prompts/SYSTEM.md`) for the user to merge into their own; install.sh
+does not touch it. The content:
 
 - **World**: your `bash` runs in a fence on the host: the host is read-only
   reference (system files, docs, data disks), the project is rw at its real
@@ -618,7 +624,7 @@ agent-sandbox/
 ├── pi/
 │   └── settings.json         # the sandbox keys (applied surgically)
 └── prompts/
-    └── AGENTS.md             # per-project system prompt template
+    └── SYSTEM.md             # reference content for the user's global system prompt (user-managed, not installed)
 ```
 
 **agent-elevation-gate** (Rust repo) — the human-in-the-loop elevation core:
@@ -672,7 +678,7 @@ fence for `--check`).
 
 **Build order** (each step independently testable):
 
-1. Fence path: `agent-shell` + `fence-runner` + pi settings + `AGENTS.md`
+1. Fence path: `agent-shell` + `fence-runner` + pi settings
    → agent runs, `bash` = fence only.
 2. Gate binaries (latest-release download) + `elevated` CLI + the extension's
    `elevated-bash` → elevation round-trip, including the `sudo` flag.
