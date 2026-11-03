@@ -37,14 +37,21 @@ cd agent-sandbox
 rootless `registries.conf` (if absent) → the digest-pinned container image
 (rebuilt only when the Dockerfile changes) → scripts + assets → the gate
 (latest-release binaries + system user + systemd unit + D-Bus policy) → pi-bolt
-(the **latest release**, see Trust steps) → the three settings keys (surgical
-merge into the sandbox's **agent directory**, `~/.pi/agent-sandbox/settings.json`
-by default) → the `pi-sandbox` launcher.
+(the **latest release**, see Trust steps) → the provider coalesce → the
+three settings keys (surgical merge into the sandbox's **agent directory**,
+`~/.pi/agent-sandbox/settings.json` by default) → the `pi-sandbox` launcher.
 
 The sandboxed pi runs in its own agent directory (`PI_CODING_AGENT_DIR`),
 isolated from any other pi on the machine — a different `settings.json`,
-sessions, and auth. To adopt the shared `~/.pi/agent` instead (e.g. if you
-are migrating an existing pi over to the sandbox), run install.sh with
+sessions, and auth. One deliberate exception: the **provider coalesce** —
+install.sh copies the main pi's `models.json` (the model registry) into the
+sandbox's agent directory on every run, and inherits its
+`defaultProvider`/`defaultModel`/`defaultThinkingLevel` the first time
+(only if unset, so the sandbox can later pin its own model without
+install.sh clobbering it). With the local llama-swap gateway that means
+`pi-sandbox` works out of the box — same models, no `/login`. To adopt the
+shared `~/.pi/agent` wholesale instead (e.g. if you are migrating an
+existing pi over to the sandbox), run install.sh with
 `AGENT_SANDBOX_AGENT_DIR="$HOME/.pi/agent"`.
 
 ## Running the sandboxed pi

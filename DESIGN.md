@@ -520,8 +520,7 @@ sandbox's agent directory (`~/.pi/agent-sandbox/settings.json` by default;
 the dir is isolated via `PI_CODING_AGENT_DIR` so an existing pi install is
 untouched — `AGENT_SANDBOX_AGENT_DIR="$HOME/.pi/agent"` adopts the shared
 file instead). It creates the file if absent, updates only these keys,
-leaves every other key — theme, compaction, extensions, provider
-defaults — untouched:
+leaves every other key — theme, compaction, extensions — untouched:
 
 ```json
 {
@@ -536,6 +535,17 @@ defaults — untouched:
   are off, so no host-file path bypasses the sandbox.
 - `extensions` — loads the tool extension (registers `host-bash`,
   `elevated-bash`).
+
+**Provider coalesce** — one deliberate exception to the isolation: on every
+run, install.sh copies the main pi's `models.json` (the model registry,
+from `~/.pi/agent` by default, overridable via `PI_AGENT_DIR`) into the
+sandbox's agent directory, and inherits `defaultProvider` / `defaultModel` /
+`defaultThinkingLevel` from the main `settings.json` **only if unset** in the
+sandbox's — so the sandbox can later pin its own model without install.sh
+clobbering it. With a local gateway (llama-swap) that means `pi-sandbox`
+works out of the box: same models, no `/login`. `auth.json` stays
+per-directory; with the local gateway both are empty (`apiKey: "local"`
+lives in `models.json`).
 
 **Prerequisites** (install.sh checks, installs if missing): podman, bwrap,
 git, sudo, dbus-user-session, pi-bolt (latest release, checksum +
