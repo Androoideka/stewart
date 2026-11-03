@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+#
+# agent-shell — the `bash` tool's shellPath wrapper (see DESIGN.md).
+#
+# pi starts the configured shellPath as:
+#
+#     agent-shell -c <command>          (cwd = the project directory)
+#
+# Every command — including user !/!! commands, which use the same resolved
+# shell — lands in the project's container.
+#
+# Exit: the container command's exit code. A podman-level failure (rc 125)
+# is reported as a harness error, never with a fence trailer.
+
+set -euo pipefail
+
+die() { echo "agent-shell: $*" >&2; exit 2; }
+
+[[ $# -ge 2 && "$1" == "-c" ]] || die "expected invocation: agent-shell -c <command>"
+COMMAND="$2"
+
+# --- the project (pi starts us in it) ---------------------------------------
+# realpath first: a symlinked path must not create a second container for
+# the same project.
+PROJECT="$(realpath -- "$(pwd)")" || die "cannot resolve project path: $(pwd)"
+
+# --- ensure container + VCS + cache (idempotent, per command) ----------------
+ENSURE_CONTAINER="${AGENT_SANDBOX_ENSURE_CONTAINER:-$HOME/.local/bin/ensure-container}"
+[[ -x "$ENSURE_CONTAINER" ]] || die "ensure-container not found at $ENSURE_CONTAINER — run install.sh"
+ENSURE_OUT="$("$ENSURE_CONTAINER" "$PROJECT")"
+CONTAINER_NAME="${ENSURE_OUT##*$'\n'}"
+[[ -n "$CONTAINER_NAME" ]] || die "ensure-container produced no container name"
+
+# --- run the command in the container ----------------------------------------
+# uid 1000 → the image's named user `agent`; any other uid → the raw uid
+# (keep-id still makes ownership correct, just without a named user).
+if [[ "$(id -u)" -eq 1000 ]]; then CONTAINER_USER="agent"; else CONTAINER_USER="$(id -u)"; fi
+
+set +e
+podman exec --user "$CONTAINER_USER" -w "$PROJECT" "$CONTAINER_NAME" bash -lc "$COMMAND"
+RC=$?
+set -e
+
+if [[ $RC -eq 125 ]]; then
+  echo "[agent-shell] podman failure (rc 125) — container or podman problem, not a command failure" >&2
+fi
+exit "$RC"
