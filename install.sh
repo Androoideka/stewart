@@ -85,9 +85,11 @@ mkdir -p "$BIN_DIR"
 install -m 755 \
   "$REPO_DIR/bin/agent-ensure" \
   "$REPO_DIR/bin/agent-shell" \
-  "$REPO_DIR/bin/fence-runner" \
   "$REPO_DIR/bin/sandbox-runner" \
   "$BIN_DIR/"
+# Migration: fence-runner was merged into agent-shell (the shellPath is the
+# fence). A previous install left the old binary; nothing references it.
+rm -f "$BIN_DIR/fence-runner"
 # The provisioner must be visible inside the fence (ro) for `--check` —
 # that is the one component that needs a system path.
 sudo install -m 755 -o root -g root "$REPO_DIR/bin/sandbox-provision" /usr/local/bin/sandbox-provision

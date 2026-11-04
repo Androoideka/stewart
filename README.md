@@ -75,7 +75,7 @@ cd agent-sandbox
 
 `install.sh` needs nothing compiled. It does, in order: prerequisites →
 rootless `registries.conf` (if absent) → scripts (`agent-ensure`,
-`agent-shell`, `fence-runner`, `sandbox-runner` → `~/.local/bin`;
+`agent-shell`, `sandbox-runner` → `~/.local/bin`;
 `sandbox-provision` → `/usr/local/bin`, so the fence sees it for `--check`)
 + the extension → the gate (latest-release binaries + system user + systemd
 unit + D-Bus policy) → pi-bolt (the **latest release**, see Trust steps) →
@@ -114,8 +114,7 @@ pi-bolt when present, otherwise `pi`.
 DESIGN.md                 the design (canonical)
 bin/agent-ensure          one-shot project guard (session start: git work tree,
                           rclone refuse, file-count cap)
-bin/agent-shell           shellPath wrapper (bash tool → fence; pure passthrough)
-bin/fence-runner          the bwrap fence (the bash tool)
+bin/agent-shell           the bash tool's shellPath — the bwrap fence
 bin/sandbox-runner        the sandbox tool's runner (podman exec; recovery)
 bin/sandbox-provision     Containerfile lint (--check) + approved build +
                           @install + container creation
@@ -235,10 +234,9 @@ inactive — the agent reaches the host only through the three tools above.
 | `AGENT_SANDBOX_HOME_ROOT` | `~/.cache/agent-sandbox` | per-project container home root (tool caches; disposable) |
 | `AGENT_SANDBOX_RUNNER` | `~/.local/bin/sandbox-runner` | the extension's sandbox runner |
 | `AGENT_SANDBOX_WAITER` | `~/.local/bin/elevation-waiter` | the extension's gate waiter |
-| `AGENT_SANDBOX_FENCE_RUNNER` | `~/.local/bin/fence-runner` | (verify.sh) the fence runner |
-| `AGENT_SANDBOX_AGENT_SHELL` | `~/.local/bin/agent-shell` | (verify.sh) the shellPath wrapper |
+| `AGENT_SANDBOX_AGENT_SHELL` | `~/.local/bin/agent-shell` | (verify.sh) the shellPath (the fence) |
 | `AGENT_SANDBOX_PROVISION` | `/usr/local/bin/sandbox-provision` | (verify.sh) the provisioner |
-| `AGENT_SANDBOX_DEBUG_LOG` | unset | fence-runner appends its full bwrap argv here |
+| `AGENT_SANDBOX_DEBUG_LOG` | unset | agent-shell appends its full bwrap argv here |
 | `AGENT_SANDBOX_GATE_REPO` | unset | the gate's GitHub repo (the Rust repo, once it exists); install.sh takes its latest release |
 
 ## Troubleshooting

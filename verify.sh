@@ -27,7 +27,6 @@ set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT_SHELL="${AGENT_SANDBOX_AGENT_SHELL:-$HOME/.local/bin/agent-shell}"
-FENCE_RUNNER="${AGENT_SANDBOX_FENCE_RUNNER:-$HOME/.local/bin/fence-runner}"
 SANDBOX_RUNNER="${AGENT_SANDBOX_RUNNER:-$HOME/.local/bin/sandbox-runner}"
 PROVISION="${AGENT_SANDBOX_PROVISION:-/usr/local/bin/sandbox-provision}"
 WAITER="${AGENT_SANDBOX_WAITER:-$HOME/.local/bin/elevation-waiter}"
@@ -68,7 +67,7 @@ for s in "${SELECTED[@]}"; do
   [[ " ${ALL_CHECKS[*]} " == *" $s "* ]] || { echo "verify: unknown check: $s (see --list)" >&2; exit 2; }
 done
 
-for tool in "$AGENT_SHELL" "$FENCE_RUNNER" "$SANDBOX_RUNNER"; do
+for tool in "$AGENT_SHELL" "$SANDBOX_RUNNER"; do
   [[ -x "$tool" ]] || { echo "verify: $tool not found — run install.sh first" >&2; exit 2; }
 done
 
@@ -77,6 +76,12 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 # project_hash <project> — the runner/provisioner naming contract.
 project_hash() { printf '%s' "$(realpath -- "$1")" | sha256sum | cut -c1-12; }
+
+# fence <project> <command> — run <command> in the fence via the shellPath
+# form (the only form: cd to the project, `agent-shell -c`).
+fence() {
+  (cd "$1" && exec "$AGENT_SHELL" -c "$2")
+}
 
 # write_containerfile <project> — the minimal verify Containerfile (alpine:
 # small pull; everything runs under /bin/sh, so no bash is needed).
@@ -119,45 +124,45 @@ check_fence() {
   mkdir -p "$proj"
   local out rc
 
-  out="$(cd "$proj" && "$AGENT_SHELL" -c 'echo hi')"; rc=$?
+  out="$(fence "$proj" 'echo hi')"; rc=$?
   [[ $rc -eq 0 && "$out" == *"hi"* ]] && ok "echo hi runs in the fence" || bad "echo hi (rc=$rc)"
 
-  out="$("$FENCE_RUNNER" "$proj" -- 'ls /' 2>&1)"; rc=$?
+  out="$(fence "$proj" 'ls /' 2>&1)"; rc=$?
   [[ $rc -eq 0 && "$out" == *"etc"* ]] && ok "ls / works (host as reference)" || bad "ls / (rc=$rc)"
 
-  out="$("$FENCE_RUNNER" "$proj" -- 'touch /etc/x' 2>&1)"; rc=$?
+  out="$(fence "$proj" 'touch /etc/x' 2>&1)"; rc=$?
   [[ $rc -ne 0 && "$out" == *"[sandbox]"* ]] \
     && ok "touch /etc/x fails with the fence trailer (ro host)" \
     || bad "touch /etc/x (rc=$rc; trailer present: $(grep -c '\[sandbox\]' <<<"$out" || true))"
 
-  out="$("$FENCE_RUNNER" "$proj" -- 'timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"' 2>&1)"; rc=$?
+  out="$(fence "$proj" 'timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"' 2>&1)"; rc=$?
   [[ $rc -ne 0 ]] && ok "no network in the fence (connect failed)" || bad "network check: connect succeeded (rc=$rc)"
 
   # The masked $HOME is a fresh empty tmpfs (bwrap >=0.13 preserves the
   # original dir's ownership, so it is user-writable scratch — but the real
   # contents are invisible and the host sees nothing written in it).
-  out="$("$FENCE_RUNNER" "$proj" -- 'ls -a $HOME' 2>&1)"; rc=$? # SC2016: $HOME expands in the fence (the masked one)
+  out="$(fence "$proj" 'ls -a $HOME' 2>&1)"; rc=$? # SC2016: $HOME expands in the fence (the masked one)
   if [[ $rc -eq 0 && "$out" != *".ssh"* && "$out" != *".bashrc"* ]]; then
     ok "\$HOME masked (no real dotfiles visible)"
   else
     bad "\$HOME masking (rc=$rc)"
   fi
 
-  if "$FENCE_RUNNER" "$proj" -- "touch $proj/fence-write" >/dev/null 2>&1 && [[ -f "$proj/fence-write" ]]; then
+  if fence "$proj" "touch $proj/fence-write" >/dev/null 2>&1 && [[ -f "$proj/fence-write" ]]; then
     ok "project writable at its real path"
   else
     bad "project rw"
   fi
 
   local marker_uid
-  marker_uid="$("$FENCE_RUNNER" "$proj" -- "touch $proj/.verify-marker && stat -c %u $proj/.verify-marker" 2>/dev/null | tail -n1)"
+  marker_uid="$(fence "$proj" "touch $proj/.verify-marker && stat -c %u $proj/.verify-marker" 2>/dev/null | tail -n1)"
   [[ "$marker_uid" == "$(id -u)" ]] \
     && ok "fence marker owned by the host user" \
     || bad "marker uid='${marker_uid:-none}' (want $(id -u))"
 
   # /tmp is writable and fresh per command.
-  "$FENCE_RUNNER" "$proj" -- 'touch /tmp/verify-fresh-marker' >/dev/null 2>&1
-  out="$("$FENCE_RUNNER" "$proj" -- 'ls /tmp/verify-fresh-marker' 2>&1)"; rc=$?
+  fence "$proj" 'touch /tmp/verify-fresh-marker' >/dev/null 2>&1
+  out="$(fence "$proj" 'ls /tmp/verify-fresh-marker' 2>&1)"; rc=$?
   [[ $rc -ne 0 ]] && ok "/tmp fresh per command (marker did not persist)" || bad "/tmp persisted across commands"
 }
 
@@ -238,7 +243,7 @@ check_provisioning() {
 
   # Lint in the fence (the designed pre-elevation step).
   local out rc
-  out="$("$FENCE_RUNNER" "$proj" -- 'sandbox-provision --check .sandbox/Containerfile' 2>&1)"; rc=$?
+  out="$(fence "$proj" 'sandbox-provision --check .sandbox/Containerfile' 2>&1)"; rc=$?
   if [[ $rc -eq 0 && "$out" == *"base: alpine"* && "$out" == *"@install"* ]]; then
     ok "--check runs in the fence (summary printed)"
   else
@@ -525,7 +530,7 @@ check_fence_argv() {
   local proj="$WORK_DIR/proj6"
   mkdir -p "$proj"
   local logf="$WORK_DIR/fence-argv.log"
-  AGENT_SANDBOX_DEBUG_LOG="$logf" "$FENCE_RUNNER" "$proj" -- 'echo x' >/dev/null 2>&1
+  AGENT_SANDBOX_DEBUG_LOG="$logf" fence "$proj" 'echo x' >/dev/null 2>&1
   if [[ ! -s "$logf" ]]; then
     bad "debug log not written (AGENT_SANDBOX_DEBUG_LOG)"
     return

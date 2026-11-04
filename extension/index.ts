@@ -8,7 +8,7 @@
  *
  * A thin adapter: each tool's execute() spawns the corresponding host-side
  * runner and streams its output back. The built-in `bash` tool is the
- * fence (shellPath → agent-shell → fence-runner) and is not touched here;
+ * fence (shellPath → agent-shell, the fence itself) and is not touched here;
  * the standard host file tools are not active (defaultTools: ["bash"]).
  *
  * elevation-waiter exit-code contract (agent-elevation-gate repo):

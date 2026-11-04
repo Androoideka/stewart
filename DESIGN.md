@@ -126,8 +126,7 @@ pi-bolt / pi-durable (pi-agent runtime)
   │  session start: pishi / the job launcher ──► agent-ensure (project guard)
   ▼
 host (CachyOS, user androoideka, rootless podman)
-  ├─ bash tool ──shellPath──► agent-shell (bash wrapper, pure passthrough)
-  │                            └─ fence-runner (bash) ──► bwrap
+  ├─ bash tool ──shellPath──► agent-shell (bash) ──► bwrap
   │                               (ro host, rw project, no net, $HOME masked)
   ├─ sandbox tool ──► sandbox-runner (bash) ──► podman exec ──► container agent-<hash>
   │                                                          (image agent-<hash>:<spechash>, --network=none)
@@ -145,25 +144,13 @@ provisioning (on demand, human-approved):
     └─ podman run   --net slirp4netns, project rw ──► @install steps (npm ci, pip, …)
 ```
 
-One pi extension (thin adapter), one Rust gate service, three host-side
+One pi extension (thin adapter), one Rust gate service, two host-side
 bash runners, one provisioner, one container per project (when
 provisioned). No other moving parts.
 
-## The wrapper (agent-shell, bash, host)
+## The project guard (agent-ensure, once at session start)
 
-The `bash` tool's `shellPath`. A pure passthrough: for each command it
-resolves `$PROJECT` (the tool's cwd — pi starts it in the project) and
-`exec fence-runner "$PROJECT" -- "$cmd"`. Nothing else — the project guard
-runs once at session start, not per command (below).
-
-Edges:
-
-- User `!`/`!!` commands use the same resolved shell → they land in the
-  fence too. By design.
-- A bwrap-level failure is reported as a harness error, never with a fence
-  trailer.
-
-**VCS (the project guard — once at session start, not per command)**: the
+**VCS (once at session start, not per command)**: the
 launcher runs `agent-ensure <dir>` before starting the agent (pishi for
 interactive sessions; the job launcher for pi-durable) — the working
 directory must be problem-free before the first command. `agent-ensure`
@@ -189,8 +176,13 @@ rw); the commit/recovery convention just doesn't apply until it does.
 
 ## The fence (the bash tool)
 
-The `bash` tool → `agent-shell` → `fence-runner` (bash). Wrapping a command
-in bubblewrap is simple argv construction — ~40 lines, fail-closed: the
+The `bash` tool → `agent-shell` (bash) — the fence itself. pi starts the
+configured shellPath as `agent-shell -c <command>` with cwd = the project;
+the project is resolved from the cwd (realpath first), and user `!`/`!!`
+commands use the same resolved shell — they land in the fence too. There
+is no other form: the fence has no project argument, because its only
+caller is the shell itself. Wrapping a command in bubblewrap is simple
+argv construction — ~40 lines, fail-closed: the
 command is one opaque array element (no interpolation), a mountinfo parse
 bug can only mangle a read-only bind (bwrap errors on a bad source path and
 the command doesn't run), and the only writable bind (the project) never
@@ -653,8 +645,7 @@ agent-sandbox/
 ├── verify.sh                 # asserts the invariants; CI-runnable
 ├── bin/
 │   ├── agent-ensure          # one-shot project guard (session start: git work tree, rclone refuse, file-count cap)
-│   ├── agent-shell           # shellPath wrapper (bash tool → fence; pure passthrough)
-│   ├── fence-runner          # bash: the bwrap fence (the bash tool)
+│   ├── agent-shell           # bash: the bash tool's shellPath — the bwrap fence
 │   ├── sandbox-runner        # bash: the sandbox tool's runner (podman exec; missing-container recovery)
 │   └── sandbox-provision     # bash: Containerfile lint (--check) + approved build + install + container creation
 ├── extension/                # the pi extension (TS): registers sandbox, elevated-bash
@@ -717,7 +708,7 @@ fence for `--check`).
 
 **Build order** (each step independently testable):
 
-1. Fence path: `agent-shell` + `fence-runner` + pi settings
+1. Fence path: `agent-shell` + pi settings
    → agent runs, `bash` = fence only.
 2. Gate binaries (latest-release download) + `elevated` CLI + the extension's
    `elevated-bash` → elevation round-trip, including the `sudo` flag.

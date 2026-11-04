@@ -36,7 +36,7 @@ if [[ -f /etc/systemd/system/elevation-gate.service ]]; then
 fi
 
 # --- scripts + binaries ---------------------------------------------------------------------
-for f in agent-ensure agent-shell fence-runner sandbox-runner pi-sandbox \
+for f in agent-ensure agent-shell sandbox-runner pi-sandbox \
          elevation-waiter elevated-askpass elevated; do
   rm -f "$BIN_DIR/$f"
 done
