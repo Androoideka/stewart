@@ -1,7 +1,7 @@
 {
   "name": "agent-sandbox-extension",
   "private": true,
-  "description": "agent-sandbox pi extension: registers host-bash (fenced) and elevated-bash (human-gated)",
+  "description": "agent-sandbox pi extension: registers sandbox (project container) and elevated-bash (human-gated)",
   "dependencies": {
     "typebox": "1.3.27"
   },
