@@ -287,6 +287,9 @@ if (( ${#INSTALL_CMD[@]} > 0 )); then
 fi
 
 # The runtime container (in sync with sandbox-runner's recovery).
+# PID 1 idiom: trap TERM so podman stop is instant (plain sleep as
+# PID 1 ignores it and pays the stop timeout), and bash wait reaps
+# orphans reparented to it.
 if podman container exists "$CONTAINER" 2>/dev/null; then
   log "replacing existing container $CONTAINER"
   podman rm -f "$CONTAINER" >/dev/null
@@ -302,7 +305,7 @@ podman create \
   -e HOME=/home/agent \
   -w "$PROJECT" \
   "$IMAGE" \
-  -c "exec sleep infinity" >/dev/null
+  -c 'trap "exit 0" TERM; sleep infinity & wait' >/dev/null
 podman start "$CONTAINER" >/dev/null
 
 echo "image: $IMAGE"

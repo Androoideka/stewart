@@ -154,7 +154,7 @@ hasl "$LOG" "create --name agent-$HASH" && ok "container create" || bad "create:
 hasl "$LOG" "--network=none" && ok "runtime net none" || bad "runtime net"
 hasl "$LOG" "--userns=keep-id" && ok "keep-id" || bad "keep-id"
 hasl "$LOG" '--entrypoint /bin/bash' && ok "create entrypoint" || bad "create entrypoint"
-hasl "$LOG" '-c exec sleep infinity' && ok "supervisor cmd" || bad "supervisor"
+hasl "$LOG" '-c trap "exit 0" TERM; sleep infinity & wait' && ok "supervisor cmd (trap idiom)" || bad "supervisor"
 hasl "$LOG" "start agent-$HASH" && ok "container start" || bad "start"
 
 echo "== full: image exists -> skip build"
