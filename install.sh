@@ -9,22 +9,22 @@
 # Usage:  ./install.sh          (re-runnable; every step is check-then-act)
 #
 # Run from the repo checkout. The steps:
-#   1. prerequisites (podman, bwrap, git, sudo, python3, dbus, curl)
+#   1. prerequisites (podman, bwrap, slirp4netns, git, sudo, python3, dbus, curl)
 #   2. rootless podman registries.conf (if absent)
-#   3. container image (digest-pinned; rebuilt only when the Dockerfile changes)
-#   4. scripts → ~/.local/bin, assets (extension, prompts) → ~/.local/share/agent-sandbox
-#   5. gate: latest-release binaries + system user + systemd unit + D-Bus policy
-#   6. pi-bolt: the latest release (installer + binary checksum-verified,
+#   3. scripts → ~/.local/bin, sandbox-provision → /usr/local/bin (visible in
+#      the fence for --check), extension → ~/.local/share/agent-sandbox
+#   4. gate: latest-release binaries + system user + systemd unit + D-Bus policy
+#   5. pi-bolt: the latest release (installer + binary checksum-verified,
 #      release Ed25519-signed — see README "Trust steps")
-#   7. settings: the three sandbox keys, applied surgically to your main
+#   6. settings: the three sandbox keys, applied surgically to your main
 #      pi's agent directory (~/.pi/agent; backup kept)
+#   7. launcher (pi-sandbox)
 
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="$HOME/.local/bin"
 ASSETS_DIR="$HOME/.local/share/agent-sandbox"
-IMAGE="${AGENT_SANDBOX_IMAGE:-agent-sandbox/base:local}"
 # The agent directory is your main pi's dir (~/.pi/agent) — the sandboxed
 # pi IS your pi: one config, one session history, one model registry.
 AGENT_DIR="$HOME/.pi/agent"
@@ -50,19 +50,20 @@ check_prereq() {
   local bin="$1" pkg="$2"
   command -v "$bin" >/dev/null 2>&1 || missing_pkgs+=("$pkg")
 }
-check_prereq podman   podman
-check_prereq bwrap    bubblewrap
-check_prereq git      git
-check_prereq sudo     sudo
-check_prereq python3  python
-check_prereq curl     curl
+check_prereq podman      podman
+check_prereq bwrap       bubblewrap
+check_prereq slirp4netns slirp4netns
+check_prereq git         git
+check_prereq sudo        sudo
+check_prereq python3     python
+check_prereq curl        curl
 [[ -S /run/dbus/system_bus_socket ]] || missing_pkgs+=(dbus)
 if [[ -n "${XDG_RUNTIME_DIR:-}" && ! -S "$XDG_RUNTIME_DIR/bus" ]] && ! command -v dbus-run-session >/dev/null 2>&1; then
   missing_pkgs+=(dbus-user-session)
 fi
 if [[ ${#missing_pkgs[@]} -gt 0 ]]; then
   log "installing missing prerequisites: ${missing_pkgs[*]}"
-  sudo pacman -S --needed --noconfirm "${missing_pkgs[@]}"
+  sudo pacman -S --needed --noconfirm "${missing_pkgs[*]}"
 else
   log "prerequisites present"
 fi
@@ -79,42 +80,21 @@ else
   log "registries.conf present"
 fi
 
-# --- 2b. sudo rule for the host fetch source (only if opted in) ----------------------
-if [[ "${AGENT_SANDBOX_FETCH_SOURCE:-container}" == "host" ]]; then
-  SUDOERS_DROPIN=/etc/sudoers.d/agent-sandbox-fetch
-  if ! sudo -n -l 2>/dev/null | grep -q 'pacman -S --noconfirm --downloadonly'; then
-    log "creating the NOPASSWD sudo rule for host fetch (pacman --downloadonly)"
-    echo "$(whoami) ALL=(root) NOPASSWD: /usr/bin/pacman -S --noconfirm --downloadonly *" | sudo tee "$SUDOERS_DROPIN" >/dev/null
-    sudo chmod 440 "$SUDOERS_DROPIN"
-    sudo visudo -cf "$SUDOERS_DROPIN" >/dev/null || die "sudoers validation failed"
-  else
-    log "sudo rule for host fetch present"
-  fi
-fi
-
-# --- 3. container image -------------------------------------------------------------
-dockerfile_sha="$(sha256sum "$REPO_DIR/container/Dockerfile" | cut -d' ' -f1)"
-current_label="$(podman inspect -f '{{index .Config.Labels "agent-sandbox.dockerfile.sha"}}' "$IMAGE" 2>/dev/null || true)"
-if [[ "$current_label" != "$dockerfile_sha" ]]; then
-  log "building $IMAGE (first build or Dockerfile changed)"
-  podman build --label "agent-sandbox.dockerfile.sha=$dockerfile_sha" -t "$IMAGE" "$REPO_DIR/container/"
-else
-  log "image $IMAGE up to date"
-fi
-
-# --- 4. scripts + assets ---------------------------------------------------------------
+# --- 3. scripts + extension -----------------------------------------------------------
 mkdir -p "$BIN_DIR"
 install -m 755 \
+  "$REPO_DIR/bin/agent-ensure" \
   "$REPO_DIR/bin/agent-shell" \
-  "$REPO_DIR/bin/ensure-container" \
   "$REPO_DIR/bin/fence-runner" \
-  "$REPO_DIR/bin/fetch-runner" \
+  "$REPO_DIR/bin/sandbox-runner" \
   "$BIN_DIR/"
-log "installed scripts to $BIN_DIR"
+# The provisioner must be visible inside the fence (ro) for `--check` —
+# that is the one component that needs a system path.
+sudo install -m 755 -o root -g root "$REPO_DIR/bin/sandbox-provision" /usr/local/bin/sandbox-provision
+log "installed scripts to $BIN_DIR; sandbox-provision to /usr/local/bin"
 
 rm -rf "$ASSETS_DIR"
 mkdir -p "$ASSETS_DIR"
-cp -r "$REPO_DIR/prompts" "$ASSETS_DIR/prompts"
 cp -r "$REPO_DIR/extension" "$ASSETS_DIR/extension"
 if command -v npm >/dev/null 2>&1; then
   (cd "$ASSETS_DIR/extension" && npm install --omit=dev --no-audit --no-fund)
@@ -122,8 +102,10 @@ if command -v npm >/dev/null 2>&1; then
 else
   log "installed extension to $ASSETS_DIR/extension (no npm on host — pi resolves typebox from its own install)"
 fi
+# prompts/SYSTEM.md is reference content for your global system prompt —
+# user-managed, not installed (merge it into ~/.pi/agent/SYSTEM.md yourself).
 
-# --- 5. gate: latest-release binaries + system user + unit + D-Bus policy -----
+# --- 4. gate: latest-release binaries + system user + unit + D-Bus policy -----
 fetch_verified() {
   # <artifact-url> <sha256sums-url> <dest-file>
   local url="$1" sums_url="$2" dest="$3"
@@ -169,7 +151,7 @@ install_gate() {
 }
 install_gate
 
-# --- 6. pi-bolt (always the latest release) ---------------------------------------------
+# --- 5. pi-bolt (always the latest release) ---------------------------------------------
 # Delegated to the installer shipped in the release itself: it resolves
 # "latest", auto-selects the CPU variant (AVX2 vs baseline), verifies the
 # binary's SHA-256 against the release's SHA256SUMS and the release's
@@ -192,7 +174,7 @@ install_pi_bolt() {
 }
 install_pi_bolt
 
-# --- 7. settings (surgical merge) -----------------------------------------------------------
+# --- 6. settings (surgical merge) -----------------------------------------------------------
 python3 - "$REPO_DIR" "$SETTINGS_FILE" <<'PYEOF'
 import json, os, sys
 
@@ -236,7 +218,7 @@ else:
     print("install: settings: already up to date")
 PYEOF
 
-# --- 8. launcher (pi-sandbox) ----------------------------------------------------------------
+# --- 7. launcher (pi-sandbox) ----------------------------------------------------------------
 # Runs pi with the sandbox's agent directory (your main ~/.pi/agent by default).
 # Prefers pi-bolt once it is installed; plain pi works too.
 cat > "$BIN_DIR/pi-sandbox" <<EOF
@@ -253,8 +235,8 @@ log "installed launcher $BIN_DIR/pi-sandbox (PI_CODING_AGENT_DIR=$AGENT_DIR)"
 echo
 echo "install: done."
 echo "  run the sandboxed pi:   pi-sandbox"
-echo "  tool surface: bash (container) | host-bash (fenced) | elevated-bash (human-gated)"
+echo "  tool surface: bash (fence) | sandbox (container) | elevated-bash (human-gated)"
 echo "  next: ./verify.sh"
 if [[ -z "$GATE_REPO" ]]; then
-  echo "  note: elevation not installed yet (gate repo unset) — host-bash works, elevated-bash will not."
+  echo "  note: elevation not installed yet (gate repo unset) — bash and sandbox work, elevated-bash will not."
 fi
