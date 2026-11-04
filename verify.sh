@@ -79,7 +79,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 project_hash() { printf '%s' "$(realpath -- "$1")" | sha256sum | cut -c1-12; }
 
 # write_containerfile <project> — the minimal verify Containerfile (alpine:
-# small pull; the provisioner's support layer adds bash).
+# small pull; everything runs under /bin/sh, so no bash is needed).
 write_containerfile() {
   local proj="$1"
   mkdir -p "$proj/.sandbox"
@@ -280,8 +280,9 @@ check_provisioning() {
   out="$("$SANDBOX_RUNNER" "$proj" -- 'echo works' 2>&1)"; rc=$?
   [[ $rc -eq 0 && "$out" == *"works"* ]] && ok "sandbox command works" || bad "sandbox exec (rc=$rc)"
 
-  out="$("$SANDBOX_RUNNER" "$proj" -- 'timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"' 2>&1)"; rc=$?
-  [[ $rc -ne 0 ]] && ok "no network in the sandbox" || bad "sandbox network: connect succeeded"
+  local netmode
+  netmode="$(podman inspect -f '{{.HostConfig.NetworkMode}}' "agent-$hash" 2>/dev/null)"
+  [[ "$netmode" == "none" ]] && ok "no network in the sandbox (--network=none)" || bad "sandbox network mode: $netmode"
 
   local marker_uid
   marker_uid="$("$SANDBOX_RUNNER" "$proj" -- 'touch .verify-keepid && stat -c %u .verify-keepid' 2>/dev/null | tail -n1)"

@@ -256,22 +256,22 @@ permitted`, `Network is unreachable`, `Seccomp`, `AppArmor`, exit code 126.
   The agent picks the base — there is no standard base; the `FROM` is line
   1 of the file the human reviews, visible by construction. The local
   image store is shared across projects, so a common base (node:22,
-  python:3.12, …) is pulled once and reused. The provisioner inserts a
-  fixed, documented **support layer** right after the `FROM`, before the
-  agent's steps (below) — the harness floor, currently bash (the tool
-  execs `bash -c` inside); placed first so it runs as root by default, so
-  the agent's own steps can rely on bash, and so the agent's final `USER`
-  is preserved.
+  python:3.12, …) is pulled once and reused. **Nothing is injected**: the
+  image is exactly what the Containerfile says — no support layer, no
+  versioned floor. The harness invokes commands via `/bin/sh` (the one
+  shell that exists on every base); if the agent's work needs bash, that
+  is a line in the Containerfile the human reviews.
 - **Name**: container `agent-<hash>`, `hash = sha256(realpath(project
   path))[:12]` — one named container per project. `realpath` first: a
   symlinked path must not create a second container for the same project.
   Image `agent-<hash>:<spechash>`, `spechash = sha256(Containerfile + the
-  project's standard lockfiles, if present + the provisioner version)` —
-  the lockfile list is fixed and documented (package-lock.json,
-  requirements.txt, uv.lock, Cargo.lock, go.sum), and the provisioner
-  version is in the hash because the support layer is versioned with it.
-  Same spec → same image → no rebuild; coming back to a project days later
-  costs zero approvals if the spec didn't change.
+  project's standard lockfiles, if present)` — the lockfile list is fixed
+  and documented (package-lock.json, requirements.txt, uv.lock,
+  Cargo.lock, go.sum). Same spec → same image → no rebuild; coming back
+  to a project days later costs zero approvals if the spec didn't change.
+  (The provisioner itself is not in the hash: it never touches the image
+  spec, and the container is recreated with the current provisioner's
+  flags on recovery anyway.)
 - **Runs as**: the host user's own uid, via `--userns=keep-id` +
   `podman exec --user $(id -u)` — no named user, any base image. keep-id
   maps the host user's uid to itself inside the container, so files the
@@ -310,25 +310,13 @@ shape as devcontainers), and the reviewer reads them daily.
 
 Contract:
 
-- `FROM` whatever the agent decides (line 1 of the review). The harness
-  floor is bash — the provisioner's support layer ensures it with a
-  short-circuiting install chain, no detection logic: the first element
-  that works stops the chain, and managers the base lacks fail as instant
-  "command not found" lookups. Written in POSIX sh (bash may not exist
-  yet), one `||` element per manager, `apt-get` paired with its `update`
-  (fresh debian bases have no package lists), and a trailing element that
-  turns an exhausted chain into the designed clear error. If a manager
-  that exists fails for a real reason, its error is in the build log
-  above the cascade — the designed loop (build fails → agent reads the
-  log → fixes → re-requests) handles it:
-
-      RUN command -v bash || \
-          apk add --no-cache bash || \
-          dnf install -y bash || \
-          microdnf install -y bash || \
-          { apt-get update && apt-get install -y --no-install-recommends bash; } || \
-          { pacman -Sy --noconfirm --needed bash; } || \
-          { echo "ERROR: no bash and no working package manager (tried apk, dnf, microdnf, apt-get, pacman)" >&2; exit 1; }
+- `FROM` whatever the agent decides (line 1 of the review). **No
+  injection, no detection**: the image is exactly what the file says.
+  The harness invokes commands via `/bin/sh` — the one shell that exists
+  on every base — so nothing about the harness depends on what the
+  Containerfile installs. If the agent's work needs bash (or anything
+  else), it is a line in the Containerfile: reviewed, approved, in the
+  spec hash.
 - Toolchain lines: ordinary `RUN` steps (`pacman -S nodejs npm`, rustup,
   …) — baked into the image, run as root at build time, container-internal
   only.
@@ -388,9 +376,9 @@ Flow:
    and approves or denies.
 4. `sandbox-provision` (host-side, as the user, rootless podman — no
    sudo): re-runs the lint (log only — the human has already decided),
-   composes the build file (the fixed support layer inserted right after
-   the `FROM`, before the agent's steps — the file on disk is never
-   modified), `podman build --net slirp4netns` with the project as the
+   composes the build file (the `@install` lines removed — the file on
+   disk is never modified; nothing is injected), `podman build --net
+   slirp4netns` with the project as the
    build context (podman's default — no detection, no exceptions;
    `.containerignore` works if the agent wants to exclude `.git` and the
    like), tags the image `agent-<hash>:<spechash>`, runs
@@ -557,7 +545,7 @@ pending set.
 - **Boundary #2 (agent → container)**: podman's own isolation (user
   namespace, separate fs, `--network=none`); the agent runs as the host
   user's uid via keep-id (non-root). The image is human-approved at build
-  time (the agent's Containerfile + the fixed support layer), and the
+  time (the agent's Containerfile — nothing is injected), and the
   runtime is frozen (no network, no installs) — the approved surface is
   the running surface.
 - **Boundary #3 (agent → host write)**: the D-Bus gate. No writes to the
@@ -608,8 +596,9 @@ does not touch it. The content:
   path, no network, `$HOME` invisible, `/tmp` fresh per command. Light work
   lives here: text, git, organization, running what the host already has.
   `sandbox` runs in the project's container (when provisioned): toolchains
-  and builds; no network at runtime; project deps (node_modules, .venv)
-  live in the project. `elevated-bash` is the host with full access,
+  and builds, commands via `/bin/sh` (bash is a Containerfile line if
+  needed); no network at runtime; project deps (node_modules, .venv) live
+  in the project. `elevated-bash` is the host with full access,
   human-approved: pass a one-line `reason`, set `sudo: true` only when the
   command actually needs root, and expect the call to block until the human
   decides.

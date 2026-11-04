@@ -4,7 +4,7 @@
 #
 # Usage:  sandbox-runner <project-path> -- <command>
 #
-# Runs the command as `bash -c <command>` in the project's container
+# Runs the command as `sh -c <command>` in the project's container
 # (agent-<hash>, hash = sha256(realpath(project))[:12]), as the host user's
 # own uid (keep-id: files the agent creates in the project are owned by the
 # host user). The runtime container has no network, and the environment is
@@ -74,16 +74,16 @@ FLOW
   log "recreating container $CONTAINER from image $IMAGE (same approved spec — no new approval)"
   mkdir -p "$HOME_DIR"
   # Must stay in sync with sandbox-provision's container creation.
-  # --entrypoint /bin/bash: the image's ENTRYPOINT (if the agent set one)
-  # must not wrap the supervisor; the support layer guarantees bash.
-# PID 1 idiom: trap TERM so podman stop is instant (plain sleep as
-# PID 1 ignores it and pays the stop timeout), and bash wait reaps
-# orphans reparented to it.
+  # --entrypoint /bin/sh: the image's ENTRYPOINT (if the agent set one)
+  # must not wrap the supervisor; sh exists on every base.
+  # PID 1 idiom: trap TERM so podman stop is instant (plain sleep as
+  # PID 1 ignores it and pays the stop timeout), and sh wait reaps
+  # orphans reparented to it.
   podman create \
     --name "$CONTAINER" \
     --userns=keep-id \
     --network=none \
-    --entrypoint /bin/bash \
+    --entrypoint /bin/sh \
     -v "$PROJECT:$PROJECT:rw" \
     -v "$HOME_DIR:/home/agent:rw" \
     -e HOME=/home/agent \
@@ -98,7 +98,7 @@ fi
 
 # --- run the command in the container -------------------------------------------
 set +e
-podman exec --user "$(id -u)" -w "$PROJECT" "$CONTAINER" bash -c "$COMMAND"
+podman exec --user "$(id -u)" -w "$PROJECT" "$CONTAINER" sh -c "$COMMAND"
 RC=$?
 set -e
 

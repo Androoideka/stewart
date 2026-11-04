@@ -12,22 +12,22 @@
 #
 #   sandbox-provision <project>/.sandbox/Containerfile
 #       Full provision (host-side, as the user, rootless podman — no sudo):
-#       compose the build file (the fixed support layer inserted right after
-#       the last FROM, @install lines removed — the file on disk is never
-#       modified), podman build --net slirp4netns with the project as the
-#       build context (.containerignore works), tag the image
-#       agent-<hash>:<spechash>, run the @install lines in a throwaway
-#       container (project rw, home rw, slirp, the host user's uid), then
-#       create/recreate the container agent-<hash> (--network=none, project
-#       rw at the same path, home rw, keep-id). Prints the image tag.
+#       compose the build file (the @install lines removed — the file on
+#       disk is never modified; nothing is injected, the image is exactly
+#       what the Containerfile says), podman build --net slirp4netns with
+#       the project as the build context (.containerignore works), tag the
+#       image agent-<hash>:<spechash>, run the @install lines in a
+#       throwaway container (project rw, home rw, slirp, the host user's
+#       uid), then create/recreate the container agent-<hash>
+#       (--network=none, project rw at the same path, home rw, keep-id).
+#       Prints the image tag.
 #
 # The Containerfile must live in <project>/.sandbox/ — the project is
 # derived from its location.
 #
 # Naming (must stay in sync with sandbox-runner):
 #   hash      = sha256(realpath(project))[:12]
-#   spechash  = sha256(Containerfile + the standard lockfiles, if present
-#               + the provisioner version)[:12]
+#   spechash  = sha256(Containerfile + the standard lockfiles, if present)[:12]
 #   image     = agent-<hash>:<spechash>
 #   container = agent-<hash>
 #
@@ -36,22 +36,8 @@
 
 set -euo pipefail
 
-# Bump when the support layer changes — it is part of the spechash.
-PROVISIONER_VERSION=1
-
 die() { echo "sandbox-provision: $*" >&2; exit 2; }
 log() { echo "sandbox-provision: $*" >&2; }
-
-# The harness floor (DESIGN.md): ensures bash in the final stage. POSIX sh —
-# bash may not exist yet. The first element that works stops the chain;
-# managers the base lacks fail as instant "command not found" lookups.
-SUPPORT_LAYER='RUN command -v bash || \
-    apk add --no-cache bash || \
-    dnf install -y bash || \
-    microdnf install -y bash || \
-    { apt-get update && apt-get install -y --no-install-recommends bash; } || \
-    { pacman -Sy --noconfirm --needed bash; } || \
-    { echo "ERROR: no bash and no working package manager (tried apk, dnf, microdnf, apt-get, pacman)" >&2; exit 1; }'
 
 # The standard lockfiles (fixed list, fixed order — part of the spechash).
 LOCKFILES=(package-lock.json requirements.txt uv.lock Cargo.lock go.sum)
@@ -218,18 +204,14 @@ command -v podman >/dev/null 2>&1 || \
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# Compose: the logical lines minus @install, the support layer right after the
-# last FROM (multi-stage: the floor lands in the final stage, the one we exec
-# into). Re-emitted as single logical lines — the composed file is
-# build-context only, never shown to the reviewer.
+# Compose: the logical lines minus @install, re-emitted as single logical
+# lines. Nothing is injected — the image is exactly what the Containerfile
+# says. The composed file is build-context only, never shown to the reviewer.
 COMPOSED="$TMP/Containerfile"
 : > "$COMPOSED"
 for idx in "${!LOGICAL[@]}"; do
   if (( IS_INSTALL[$idx] == 0 )); then
     printf '%s\n' "${LOGICAL[$idx]}" >> "$COMPOSED"
-  fi
-  if (( idx == LAST_FROM )); then
-    printf '%s\n' "$SUPPORT_LAYER" >> "$COMPOSED"
   fi
 done
 
@@ -243,7 +225,6 @@ for lf in "${LOCKFILES[@]}"; do
     cat "$PROJECT/$lf" >> "$SPECHASH_INPUT"
   fi
 done
-printf 'provisioner-v%s\n' "$PROVISIONER_VERSION" >> "$SPECHASH_INPUT"
 SPECHASH="$(sha256sum < "$SPECHASH_INPUT" | cut -d' ' -f1 | cut -c1-12)"
 IMAGE="agent-$HASH:$SPECHASH"
 # Per-project home dir (in sync with sandbox-runner): disposable tool cache.
@@ -261,8 +242,9 @@ else
 fi
 
 # @install phase: project deps into the project, as the host uid, with network.
-# --entrypoint /bin/bash: the image's ENTRYPOINT (if the agent set one) must
-# not wrap the install command; the support layer guarantees bash.
+# --entrypoint /bin/sh: the image's ENTRYPOINT (if the agent set one) must
+# not wrap the install command; sh is the universal shell, so this override
+# works on any base.
 if (( ${#INSTALL_CMD[@]} > 0 )); then
   mkdir -p "$HOME_DIR"
   for k in "${!INSTALL_CMD[@]}"; do
@@ -272,7 +254,7 @@ if (( ${#INSTALL_CMD[@]} > 0 )); then
     if ! podman run --rm \
         --userns=keep-id \
         --network=slirp4netns \
-        --entrypoint /bin/bash \
+        --entrypoint /bin/sh \
         --user "$(id -u)" \
         -v "$PROJECT:$PROJECT:rw" \
         -v "$HOME_DIR:/home/agent:rw" \
@@ -288,8 +270,9 @@ fi
 
 # The runtime container (in sync with sandbox-runner's recovery).
 # PID 1 idiom: trap TERM so podman stop is instant (plain sleep as
-# PID 1 ignores it and pays the stop timeout), and bash wait reaps
-# orphans reparented to it.
+# PID 1 ignores it and pays the stop timeout), and sh wait reaps
+# orphans reparented to it. /bin/sh: the image's ENTRYPOINT must not
+# wrap the supervisor, and sh exists on every base.
 if podman container exists "$CONTAINER" 2>/dev/null; then
   log "replacing existing container $CONTAINER"
   podman rm -f "$CONTAINER" >/dev/null
@@ -299,7 +282,7 @@ podman create \
   --name "$CONTAINER" \
   --userns=keep-id \
   --network=none \
-  --entrypoint /bin/bash \
+  --entrypoint /bin/sh \
   -v "$PROJECT:$PROJECT:rw" \
   -v "$HOME_DIR:/home/agent:rw" \
   -e HOME=/home/agent \

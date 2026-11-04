@@ -35,10 +35,10 @@ through the provisioning flow:
    .sandbox/Containerfile", reason: "…" }`. You read the Containerfile and
    decide — desktop notification or the `elevated` CLI.
 4. On approval, `sandbox-provision` (host-side, rootless podman, no sudo):
-   - **builds the image** — your Containerfile + a fixed support layer that
-     guarantees bash (inserted after the last `FROM`, `@install` lines
-     removed; the file on disk is never modified), `--net slirp4netns`, the
-     project as build context (`.containerignore` works), tagged
+   - **builds the image** — your Containerfile with the `@install` lines
+     removed (the file on disk is never modified; nothing is injected — the
+     image is exactly what the file says), `--net slirp4netns`, the project
+     as build context (`.containerignore` works), tagged
      `agent-<hash>:<spechash>`;
    - **runs the `@install` lines** in a throwaway networked container
      (project rw, the host user's uid) — this is where node_modules/.venv
@@ -47,8 +47,8 @@ through the provisioning flow:
      project rw at its real path, keep-id).
 
 `<hash>` = sha256 of the project's real path (first 12 hex); `<spechash>` =
-sha256 of the Containerfile + the standard lockfiles (if present) + the
-provisioner version (first 12 hex).
+sha256 of the Containerfile + the standard lockfiles (if present)
+(first 12 hex).
 
 The runtime container has **no network** and the environment is **frozen**:
 `npm install` / `pip install` fail inside it. A new dependency is a

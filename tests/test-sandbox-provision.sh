@@ -125,23 +125,25 @@ TAG="$(grep -oE 'agent-[0-9a-f]{12}:[0-9a-f]{12}' <<< "$OUT" | head -1)"
 C="$WORK/composed"
 [[ -f "$C" ]] && ok "composed file saved" || bad "composed file missing"
 if [[ -f "$C" ]]; then
-  hasl "$C" "apk add --no-cache bash" && ok "support layer present" || bad "support layer"
-  hasl "$C" "FROM node:22" && ok "FROM present" || bad "FROM"
-  ! hasl "$C" "@install" && ok "@install lines removed" || bad "@install leaked into build file"
-  hasl "$C" "RUN apt-get update && apt-get install -y --no-install-recommends python3" && ok "agent step present" || bad "agent step"
-  # order: FROM, then support layer, then agent steps
-  l_from=$(grep -n '^FROM node:22$' "$C" | cut -d: -f1)
-  l_sup=$(grep -n 'command -v bash' "$C" | head -1 | cut -d: -f1)
-  l_agent=$(grep -n 'no-install-recommends python3' "$C" | cut -d: -f1)
-  [[ "$l_from" -lt "$l_sup" && "$l_sup" -lt "$l_agent" ]] \
-    && ok "support layer right after FROM" || bad "order: from=$l_from sup=$l_sup agent=$l_agent"
+  EXPECTED="$WORK/composed.expected"
+  cat > "$EXPECTED" <<'COMPOSED'
+FROM node:22
+RUN apt-get update && apt-get install -y --no-install-recommends python3
+RUN curl -fsSL https://sh.rustup.rs | sh
+COMPOSED
+  if [[ "$(cat "$C")" == "$(cat "$EXPECTED")" ]]; then
+    ok "composed file = agent lines minus @install (nothing injected)"
+  else
+    bad "composed file content"
+    cat "$C"
+  fi
 fi
 
 # @install invocations
 n_run=$(grep -c '^run --rm' "$LOG")
 [[ "$n_run" -eq 2 ]] && ok "two @install runs" || bad "run count: $n_run"
 hasl "$LOG" "--network=slirp4netns" && ok "install net slirp" || bad "install net"
-hasl "$LOG" "--entrypoint /bin/bash" && ok "install entrypoint" || bad "install entrypoint"
+hasl "$LOG" "--entrypoint /bin/sh" && ok "install entrypoint" || bad "install entrypoint"
 hasl "$LOG" "--user $(id -u)" && ok "install as host uid" || bad "install uid"
 hasl "$LOG" "-v $P_REAL:$P_REAL:rw" && ok "install project rw" || bad "install mount"
 grep '^run --rm' "$LOG" | head -1 | grep -qF -- "-c npm ci" \
@@ -153,7 +155,7 @@ grep '^run --rm' "$LOG" | tail -1 | grep -qF -- "-c python3 -m venv .venv && .ve
 hasl "$LOG" "create --name agent-$HASH" && ok "container create" || bad "create: $(cat "$LOG")"
 hasl "$LOG" "--network=none" && ok "runtime net none" || bad "runtime net"
 hasl "$LOG" "--userns=keep-id" && ok "keep-id" || bad "keep-id"
-hasl "$LOG" '--entrypoint /bin/bash' && ok "create entrypoint" || bad "create entrypoint"
+hasl "$LOG" '--entrypoint /bin/sh' && ok "create entrypoint" || bad "create entrypoint"
 hasl "$LOG" '-c trap "exit 0" TERM; sleep infinity & wait' && ok "supervisor cmd (trap idiom)" || bad "supervisor"
 hasl "$LOG" "start agent-$HASH" && ok "container start" || bad "start"
 
@@ -184,7 +186,7 @@ run_prov "$P/.sandbox/Containerfile"
 T3="$(grep -oE '\-t agent-[0-9a-f]{12}:[0-9a-f]{12}' "$LOG" | head -1)"
 [[ "$T3" != "$T1" ]] && ok "lockfile change -> new tag" || bad "tag unchanged: $T3"
 
-echo "== multi-stage: floor lands in the final stage"
+echo "== multi-stage: passes through untouched"
 P2="$WORK/proj2"
 mkdir -p "$P2/.sandbox"
 cat > "$P2/.sandbox/Containerfile" <<'CF'
@@ -198,12 +200,11 @@ has "$OUT" "base: final-image (final stage of 2)" && ok "final-stage base" || ba
 has "$OUT" "steps: 2 toolchain, 0 @install" && ok "stage step count" || bad "steps: $OUT"
 run_prov "$P2/.sandbox/Containerfile"
 if [[ -f "$WORK/composed" ]]; then
-  l_mid=$(grep -n '^FROM final-image$' "$WORK/composed" | cut -d: -f1)
-  l_sup=$(grep -n 'command -v bash' "$WORK/composed" | head -1 | cut -d: -f1)
-  l_final=$(grep -n '^RUN echo final$' "$WORK/composed" | cut -d: -f1)
   l_build=$(grep -n '^RUN echo build$' "$WORK/composed" | cut -d: -f1)
-  [[ "$l_build" -lt "$l_mid" && "$l_mid" -lt "$l_sup" && "$l_sup" -lt "$l_final" ]] \
-    && ok "support layer after the last FROM" || bad "order: build=$l_build mid=$l_mid sup=$l_sup final=$l_final"
+  l_mid=$(grep -n '^FROM final-image$' "$WORK/composed" | cut -d: -f1)
+  l_final=$(grep -n '^RUN echo final$' "$WORK/composed" | cut -d: -f1)
+  [[ "$l_build" -lt "$l_mid" && "$l_mid" -lt "$l_final" ]] \
+    && ok "both stages preserved in order" || bad "order: build=$l_build mid=$l_mid final=$l_final"
 fi
 
 echo

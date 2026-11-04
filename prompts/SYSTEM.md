@@ -10,8 +10,10 @@ You work with exactly three tools, all paths to a shell:
   the host already has. Nothing you install or write outside the project
   persists.
 - **`sandbox`** — the project's **container**, when provisioned: toolchains
-  and builds. No network at runtime, and the environment is frozen — it is
-  what the approved Containerfile says it is; there are no runtime installs.
+  and builds. Commands run via `/bin/sh` — if you need bash, that is a line
+  in the Containerfile. No network at runtime, and the environment is
+  frozen — it is what the approved Containerfile says it is; there are no
+  runtime installs.
   The project is mounted read-write at its real path; project deps
   (node_modules, .venv) and build artifacts live in the project and persist.
 - **`elevated-bash`** — the host with **full access, human-approved**. Pass a
