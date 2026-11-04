@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+#
+# sandbox-provision — provisions the project's sandbox (see DESIGN.md).
+#
+# Usage:
+#   sandbox-provision --check <project>/.sandbox/Containerfile
+#       Lint only. Pure text processing: no network, no writes, no podman —
+#       it runs inside the fence. Prints a summary (base image, step count,
+#       the @install lines) and flags steps that fetch from the network.
+#       Structural errors (no FROM) exit non-zero; fetch flags do not —
+#       they are for the human's eyes, not a gate.
+#
+#   sandbox-provision <project>/.sandbox/Containerfile
+#       Full provision (host-side, as the user, rootless podman — no sudo):
+#       compose the build file (the fixed support layer inserted right after
+#       the last FROM, @install lines removed — the file on disk is never
+#       modified), podman build --net slirp4netns with the project as the
+#       build context (.containerignore works), tag the image
+#       agent-<hash>:<spechash>, run the @install lines in a throwaway
+#       container (project rw, home rw, slirp, the host user's uid), then
+#       create/recreate the container agent-<hash> (--network=none, project
+#       rw at the same path, home rw, keep-id). Prints the image tag.
+#
+# The Containerfile must live in <project>/.sandbox/ — the project is
+# derived from its location.
+#
+# Naming (must stay in sync with sandbox-runner):
+#   hash      = sha256(realpath(project))[:12]
+#   spechash  = sha256(Containerfile + the standard lockfiles, if present
+#               + the provisioner version)[:12]
+#   image     = agent-<hash>:<spechash>
+#   container = agent-<hash>
+#
+# Exit: 0 success; 2 usage/structural error; 1 build or install-phase
+# failure (the existing container is left untouched).
+
+set -euo pipefail
+
+# Bump when the support layer changes — it is part of the spechash.
+PROVISIONER_VERSION=1
+
+die() { echo "sandbox-provision: $*" >&2; exit 2; }
+log() { echo "sandbox-provision: $*" >&2; }
+
+# The harness floor (DESIGN.md): ensures bash in the final stage. POSIX sh —
+# bash may not exist yet. The first element that works stops the chain;
+# managers the base lacks fail as instant "command not found" lookups.
+SUPPORT_LAYER='RUN command -v bash || \
+    apk add --no-cache bash || \
+    dnf install -y bash || \
+    microdnf install -y bash || \
+    { apt-get update && apt-get install -y --no-install-recommends bash; } || \
+    { pacman -Sy --noconfirm --needed bash; } || \
+    { echo "ERROR: no bash and no working package manager (tried apk, dnf, microdnf, apt-get, pacman)" >&2; exit 1; }'
+
+# The standard lockfiles (fixed list, fixed order — part of the spechash).
+LOCKFILES=(package-lock.json requirements.txt uv.lock Cargo.lock go.sum)
+
+trim() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "$s"
+}
+
+# --- args ----------------------------------------------------------------------
+if [[ $# -eq 2 && "$1" == "--check" ]]; then
+  MODE=check
+  CF_ARG="$2"
+elif [[ $# -eq 1 && "$1" != "--"* ]]; then
+  MODE=full
+  CF_ARG="$1"
+else
+  die "usage: sandbox-provision [--check] <project>/.sandbox/Containerfile"
+fi
+
+CF="$(realpath -- "$CF_ARG" 2>/dev/null)" || die "Containerfile not found: $CF_ARG"
+[[ -f "$CF" ]] || die "not a file: $CF"
+CF_DIR="$(dirname -- "$CF")"
+[[ "$(basename -- "$CF_DIR")" == ".sandbox" ]] || \
+  die "Containerfile must live in <project>/.sandbox/ (got: $CF)"
+PROJECT="$(realpath -- "$(dirname -- "$CF_DIR")")"
+
+# --- parse: physical lines -> logical lines (backslash continuations) -----------
+mapfile -t RAW < "$CF"
+LOGICAL=()
+LSTART=()
+i=0
+n=${#RAW[@]}
+while (( i < n )); do
+  line="${RAW[$i]}"
+  start=$((i + 1))
+  t="$(trim "$line")"
+  if [[ -z "$t" || "$t" == \#* ]]; then
+    i=$((i + 1))
+    continue
+  fi
+  full="$line"
+  while [[ "$full" == *\\ ]]; do
+    i=$((i + 1))
+    if (( i >= n )); then
+      die "dangling line continuation at line $start"
+    fi
+    full="$(trim "${full%\\}") $(trim "${RAW[$i]}")"
+  done
+  LOGICAL+=("$(trim "$full")")
+  LSTART+=("$start")
+  i=$((i + 1))
+done
+
+# --- classify --------------------------------------------------------------------
+STAGES=0
+BASE=""
+LAST_FROM=-1
+TOOLCHAIN=0
+INSTALL_IDX=()
+INSTALL_CMD=()
+IS_INSTALL=()
+FLAGS=()
+
+scan_fetch() { # line_no kind text
+  local text="$3"
+  if grep -qE '(^|[^a-zA-Z0-9_])curl([^a-zA-Z0-9_]|$)' <<< "$text"; then
+    FLAGS+=("line $1: $2 contains curl (network fetch)")
+  fi
+  if grep -qE '(^|[^a-zA-Z0-9_])wget([^a-zA-Z0-9_]|$)' <<< "$text"; then
+    FLAGS+=("line $1: $2 contains wget (network fetch)")
+  fi
+  if grep -qE '(^|[^a-zA-Z0-9_])git[[:space:]]+clone' <<< "$text"; then
+    FLAGS+=("line $1: $2 contains git clone (network fetch)")
+  fi
+}
+
+for idx in "${!LOGICAL[@]}"; do
+  l="${LOGICAL[$idx]}"
+  line_no="${LSTART[$idx]}"
+  IS_INSTALL+=(0)
+  instr="${l%% *}"
+  instr_uc="$(tr '[:lower:]' '[:upper:]' <<< "$instr")"
+  case "$instr_uc" in
+    FROM)
+      if [[ "$l" != *" "* ]]; then
+        die "FROM without an image at line $line_no"
+      fi
+      STAGES=$((STAGES + 1))
+      LAST_FROM=$idx
+      # base image: first non-flag token after FROM
+      rest="${l#* }"
+      read -r -a toks <<< "$rest"
+      for tok in "${toks[@]}"; do
+        if [[ "$tok" != --* ]]; then
+          BASE="$tok"
+          break
+        fi
+      done
+      ;;
+    RUN)
+      rest="$(trim "${l#* }")"
+      if [[ "$rest" == @install* ]]; then
+        cmd="$(trim "${rest#@install}")"
+        [[ -n "$cmd" ]] || die "empty @install at line $line_no"
+        INSTALL_IDX+=("$idx")
+        INSTALL_CMD+=("$cmd")
+        IS_INSTALL[$idx]=1
+        scan_fetch "$line_no" "RUN @install" "$rest"
+      else
+        TOOLCHAIN=$((TOOLCHAIN + 1))
+        scan_fetch "$line_no" "RUN" "$rest"
+      fi
+      ;;
+    ADD)
+      rest="$(trim "${l#* }")"
+      first="${rest%% *}"
+      if [[ "$first" == http://* || "$first" == https://* ]]; then
+        FLAGS+=("line $line_no: ADD fetches from the network ($first)")
+      fi
+      ;;
+  esac
+done
+
+# --- lint summary -------------------------------------------------------------------
+print_summary() {
+  if (( STAGES == 0 )); then
+    die "no FROM line — every Containerfile needs a base image"
+  fi
+  local note=""
+  if (( STAGES > 1 )); then
+    note=" (final stage of $STAGES)"
+  fi
+  echo "base: $BASE$note (line ${LSTART[$LAST_FROM]})"
+  echo "steps: $TOOLCHAIN toolchain, ${#INSTALL_CMD[@]} @install"
+  local k
+  for k in "${!INSTALL_CMD[@]}"; do
+    echo "@install (line ${LSTART[${INSTALL_IDX[$k]}]}): ${INSTALL_CMD[$k]}"
+  done
+  if (( ${#FLAGS[@]} == 0 )); then
+    echo "flags: none"
+  else
+    local f
+    for f in "${FLAGS[@]}"; do
+      echo "flag: $f"
+    done
+  fi
+}
+
+if [[ "$MODE" == check ]]; then
+  print_summary
+  exit 0
+fi
+
+# --- full provision -------------------------------------------------------------------
+# Re-run the lint to the log (the human has already decided).
+print_summary >&2
+
+command -v podman >/dev/null 2>&1 || \
+  die "podman not found — sandbox-provision runs host-side, not in the fence"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# Compose: the logical lines minus @install, the support layer right after the
+# last FROM (multi-stage: the floor lands in the final stage, the one we exec
+# into). Re-emitted as single logical lines — the composed file is
+# build-context only, never shown to the reviewer.
+COMPOSED="$TMP/Containerfile"
+: > "$COMPOSED"
+for idx in "${!LOGICAL[@]}"; do
+  if (( IS_INSTALL[$idx] == 0 )); then
+    printf '%s\n' "${LOGICAL[$idx]}" >> "$COMPOSED"
+  fi
+  if (( idx == LAST_FROM )); then
+    printf '%s\n' "$SUPPORT_LAYER" >> "$COMPOSED"
+  fi
+done
+
+# Naming (in sync with sandbox-runner).
+HASH="$(printf '%s' "$PROJECT" | sha256sum | cut -c1-12)"
+CONTAINER="agent-$HASH"
+SPECHASH_INPUT="$TMP/spechash"
+cat "$CF" > "$SPECHASH_INPUT"
+for lf in "${LOCKFILES[@]}"; do
+  if [[ -f "$PROJECT/$lf" ]]; then
+    cat "$PROJECT/$lf" >> "$SPECHASH_INPUT"
+  fi
+done
+printf 'provisioner-v%s\n' "$PROVISIONER_VERSION" >> "$SPECHASH_INPUT"
+SPECHASH="$(sha256sum < "$SPECHASH_INPUT" | cut -d' ' -f1 | cut -c1-12)"
+IMAGE="agent-$HASH:$SPECHASH"
+# Per-project home dir (in sync with sandbox-runner): disposable tool cache.
+HOME_DIR="${AGENT_SANDBOX_HOME_ROOT:-$HOME/.cache/agent-sandbox}/$HASH/home"
+
+# Build (skipped when the same spec was already built).
+if podman image exists "$IMAGE" 2>/dev/null; then
+  log "image $IMAGE exists — skipping build (same spec)"
+else
+  log "building $IMAGE (context: $PROJECT, net: slirp4netns)"
+  if ! podman build --net slirp4netns -f "$COMPOSED" -t "$IMAGE" "$PROJECT"; then
+    log "build failed — read the podman output above, fix the Containerfile, and re-provision"
+    exit 1
+  fi
+fi
+
+# @install phase: project deps into the project, as the host uid, with network.
+# --entrypoint /bin/bash: the image's ENTRYPOINT (if the agent set one) must
+# not wrap the install command; the support layer guarantees bash.
+if (( ${#INSTALL_CMD[@]} > 0 )); then
+  mkdir -p "$HOME_DIR"
+  for k in "${!INSTALL_CMD[@]}"; do
+    cmd="${INSTALL_CMD[$k]}"
+    line_no="${LSTART[${INSTALL_IDX[$k]}]}"
+    log "@install (line $line_no): $cmd"
+    if ! podman run --rm \
+        --userns=keep-id \
+        --network=slirp4netns \
+        --entrypoint /bin/bash \
+        --user "$(id -u)" \
+        -v "$PROJECT:$PROJECT:rw" \
+        -v "$HOME_DIR:/home/agent:rw" \
+        -e HOME=/home/agent \
+        -w "$PROJECT" \
+        "$IMAGE" \
+        -c "$cmd"; then
+      log "@install failed at line $line_no: $cmd — the container was not recreated; fix the Containerfile and re-provision"
+      exit 1
+    fi
+  done
+fi
+
+# The runtime container (in sync with sandbox-runner's recovery).
+if podman container exists "$CONTAINER" 2>/dev/null; then
+  log "replacing existing container $CONTAINER"
+  podman rm -f "$CONTAINER" >/dev/null
+fi
+mkdir -p "$HOME_DIR"
+podman create \
+  --name "$CONTAINER" \
+  --userns=keep-id \
+  --network=none \
+  --entrypoint /bin/bash \
+  -v "$PROJECT:$PROJECT:rw" \
+  -v "$HOME_DIR:/home/agent:rw" \
+  -e HOME=/home/agent \
+  -w "$PROJECT" \
+  "$IMAGE" \
+  -c "exec sleep infinity" >/dev/null
+podman start "$CONTAINER" >/dev/null
+
+echo "image: $IMAGE"
+echo "container: $CONTAINER"
