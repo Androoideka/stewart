@@ -15,7 +15,8 @@
 #   ./verify.sh                          # all checks
 #   ./verify.sh --list                   # list check names
 #   ./verify.sh --only <name> [name…]    # run only the named checks
-#   ./verify.sh --skip-fetch             # skip the networked check
+#   ./verify.sh --skip-provisioning      # skip the checks that build images
+#                                        # (they pull a base: networked)
 #   ./verify.sh --skip-elevation         # skip the gate round-trip
 #   ./verify.sh --gate-restart           # also: SIGKILL the gate mid-request
 #                                        # (needs sudo; opt-in by design)
@@ -26,8 +27,9 @@ set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT_SHELL="${AGENT_SANDBOX_AGENT_SHELL:-$HOME/.local/bin/agent-shell}"
-ENSURE_CONTAINER="${AGENT_SANDBOX_ENSURE_CONTAINER:-$HOME/.local/bin/ensure-container}"
 FENCE_RUNNER="${AGENT_SANDBOX_FENCE_RUNNER:-$HOME/.local/bin/fence-runner}"
+SANDBOX_RUNNER="${AGENT_SANDBOX_RUNNER:-$HOME/.local/bin/sandbox-runner}"
+PROVISION="${AGENT_SANDBOX_PROVISION:-/usr/local/bin/sandbox-provision}"
 WAITER="${AGENT_SANDBOX_WAITER:-$HOME/.local/bin/elevation-waiter}"
 ELEVATED_CLI="$HOME/.local/bin/elevated"
 
@@ -37,10 +39,10 @@ bad()  { echo "  FAIL  $*"; FAIL=$((FAIL+1)); }
 skip() { echo "  SKIP  $*"; SKIP=$((SKIP+1)); }
 note() { sed 's/^/        /' <<<"$*"; }
 
-ALL_CHECKS=(container_default tool_surface host_bash fetch elevation statelessness fence_argv)
+ALL_CHECKS=(fence tool_surface sandbox_unprovisioned provisioning statelessness elevation fence_argv)
 
 # --- arg parsing ------------------------------------------------------------------
-SKIP_FETCH=0
+SKIP_PROVISIONING=0
 SKIP_ELEVATION=0
 GATE_RESTART=0
 SELECTED=()
@@ -54,7 +56,7 @@ while [[ $# -gt 0 ]]; do
       shift
       while [[ $# -gt 0 && "$1" != --* ]]; do SELECTED+=("$1"); shift; done
       ;;
-    --skip-fetch) SKIP_FETCH=1; shift ;;
+    --skip-provisioning) SKIP_PROVISIONING=1; shift ;;
     --skip-elevation) SKIP_ELEVATION=1; shift ;;
     --gate-restart) GATE_RESTART=1; shift ;;
     *) echo "verify: unknown argument: $1" >&2; exit 2 ;;
@@ -66,12 +68,32 @@ for s in "${SELECTED[@]}"; do
   [[ " ${ALL_CHECKS[*]} " == *" $s "* ]] || { echo "verify: unknown check: $s (see --list)" >&2; exit 2; }
 done
 
-for tool in "$AGENT_SHELL" "$ENSURE_CONTAINER" "$FENCE_RUNNER"; do
+for tool in "$AGENT_SHELL" "$FENCE_RUNNER" "$SANDBOX_RUNNER"; do
   [[ -x "$tool" ]] || { echo "verify: $tool not found — run install.sh first" >&2; exit 2; }
 done
 
 WORK_DIR="$(mktemp -d /tmp/agent-sandbox-verify.XXXXXX)"
 trap 'rm -rf "$WORK_DIR"' EXIT
+
+# project_hash <project> — the runner/provisioner naming contract.
+project_hash() { printf '%s' "$(realpath -- "$1")" | sha256sum | cut -c1-12; }
+
+# write_containerfile <project> — the minimal verify Containerfile (alpine:
+# small pull; the provisioner's support layer adds bash).
+write_containerfile() {
+  local proj="$1"
+  mkdir -p "$proj/.sandbox"
+  cat > "$proj/.sandbox/Containerfile" <<'CF'
+FROM alpine
+RUN @install touch .sandbox/install-marker
+CF
+}
+
+# gate_available — the elevation round-trip needs the gate installed + running.
+gate_available() {
+  [[ -x "$WAITER" && -x "$ELEVATED_CLI" ]] || return 1
+  sudo -n systemctl is-active --quiet elevation-gate 2>/dev/null
+}
 
 # first_pending_id <command-substring> — the id of the pending request whose
 # command contains the substring (verify's own requests, not anyone else's).
@@ -91,39 +113,52 @@ for r in reqs:
 }
 
 # ================================================================================
-check_container_default() {
-  echo "== container-default: the bash tool lands in the container"
-  local proj="$WORK_DIR/proj1"
+check_fence() {
+  echo "== fence: the bash tool lands in the fence"
+  local proj="$WORK_DIR/proj-fence"
   mkdir -p "$proj"
-  local out
-  if ! out="$(cd "$proj" && "$AGENT_SHELL" -c 'echo hi')"; then
-    bad "agent-shell runs a command"
-    return
+  local out rc
+
+  out="$(cd "$proj" && "$AGENT_SHELL" -c 'echo hi')"; rc=$?
+  [[ $rc -eq 0 && "$out" == *"hi"* ]] && ok "echo hi runs in the fence" || bad "echo hi (rc=$rc)"
+
+  out="$("$FENCE_RUNNER" "$proj" -- 'ls /' 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$out" == *"etc"* ]] && ok "ls / works (host as reference)" || bad "ls / (rc=$rc)"
+
+  out="$("$FENCE_RUNNER" "$proj" -- 'touch /etc/x' 2>&1)"; rc=$?
+  [[ $rc -ne 0 && "$out" == *"[sandbox]"* ]] \
+    && ok "touch /etc/x fails with the fence trailer (ro host)" \
+    || bad "touch /etc/x (rc=$rc; trailer present: $(grep -c '\[sandbox\]' <<<"$out" || true))"
+
+  out="$("$FENCE_RUNNER" "$proj" -- 'timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"' 2>&1)"; rc=$?
+  [[ $rc -ne 0 ]] && ok "no network in the fence (connect failed)" || bad "network check: connect succeeded (rc=$rc)"
+
+  # The masked $HOME is a fresh empty tmpfs (bwrap >=0.13 preserves the
+  # original dir's ownership, so it is user-writable scratch — but the real
+  # contents are invisible and the host sees nothing written in it).
+  out="$("$FENCE_RUNNER" "$proj" -- 'ls -a $HOME' 2>&1)"; rc=$? # SC2016: $HOME expands in the fence (the masked one)
+  if [[ $rc -eq 0 && "$out" != *".ssh"* && "$out" != *".bashrc"* ]]; then
+    ok "\$HOME masked (no real dotfiles visible)"
+  else
+    bad "\$HOME masking (rc=$rc)"
   fi
-  [[ "$out" == *"hi"* ]] && ok "echo hi runs in the container" || bad "unexpected output: $out"
+
+  if "$FENCE_RUNNER" "$proj" -- "touch $proj/fence-write" >/dev/null 2>&1 && [[ -f "$proj/fence-write" ]]; then
+    ok "project writable at its real path"
+  else
+    bad "project rw"
+  fi
 
   local marker_uid
-  marker_uid="$(cd "$proj" && "$AGENT_SHELL" -c 'touch .verify-marker && stat -c %u .verify-marker' 2>/dev/null | tail -n1)"
+  marker_uid="$("$FENCE_RUNNER" "$proj" -- "touch $proj/.verify-marker && stat -c %u $proj/.verify-marker" 2>/dev/null | tail -n1)"
   [[ "$marker_uid" == "$(id -u)" ]] \
-    && ok "marker file owned by the host user (keep-id works)" \
+    && ok "fence marker owned by the host user" \
     || bad "marker uid='${marker_uid:-none}' (want $(id -u))"
 
-  local hostcheck="/tmp/agent-sandbox-hostcheck.$$"
-  (cd "$proj" && "$AGENT_SHELL" -c "touch $hostcheck") >/dev/null 2>&1
-  if [[ -e "$hostcheck" ]]; then
-    rm -f "$hostcheck"
-    bad "container /tmp is the host /tmp"
-  else
-    ok "container /tmp is not the host /tmp"
-  fi
-
-  local cname
-  cname="$(cd "$proj" && "$ENSURE_CONTAINER" "$proj" 2>/dev/null | tail -n1)"
-  local in_container
-  in_container="$(podman exec "$cname" cat /proc/sys/kernel/hostname 2>/dev/null)"
-  [[ -n "$in_container" && "$in_container" != "$(hostname)" ]] \
-    && ok "commands run inside the container (kernel hostname differs from host)" \
-    || bad "hostname check (in=$in_container host=$(hostname))"
+  # /tmp is writable and fresh per command.
+  "$FENCE_RUNNER" "$proj" -- 'touch /tmp/verify-fresh-marker' >/dev/null 2>&1
+  out="$("$FENCE_RUNNER" "$proj" -- 'ls /tmp/verify-fresh-marker' 2>&1)"; rc=$?
+  [[ $rc -ne 0 ]] && ok "/tmp fresh per command (marker did not persist)" || bad "/tmp persisted across commands"
 }
 
 # ================================================================================
@@ -170,75 +205,172 @@ PYEOF
 }
 
 # ================================================================================
-check_host_bash() {
-  echo "== host-bash: the fence"
-  local proj="$WORK_DIR/proj2"
+check_sandbox_unprovisioned() {
+  echo "== sandbox-unprovisioned: the not-provisioned error names the flow"
+  local proj="$WORK_DIR/proj-unprov"
   mkdir -p "$proj"
   local out rc
-
-  out="$("$FENCE_RUNNER" "$proj" -- 'ls /' 2>&1)"; rc=$?
-  [[ $rc -eq 0 && "$out" == *"etc"* ]] && ok "ls / works (host as reference)" || bad "ls / (rc=$rc)"
-
-  out="$("$FENCE_RUNNER" "$proj" -- 'touch /tmp/x' 2>&1)"; rc=$?
-  [[ $rc -eq 0 ]] && ok "/tmp is writable scratch in the fence" || bad "/tmp scratch (rc=$rc)"
-
-  out="$("$FENCE_RUNNER" "$proj" -- 'touch /etc/x' 2>&1)"; rc=$?
-  [[ $rc -ne 0 && "$out" == *"[sandbox]"* ]] \
-    && ok "touch /etc/x fails with the fence trailer (ro host)" \
-    || bad "touch /etc/x (rc=$rc; trailer present: $(grep -c '\[sandbox\]' <<<"$out" || true))"
-
-  out="$("$FENCE_RUNNER" "$proj" -- 'timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"' 2>&1)"; rc=$?
-  [[ $rc -ne 0 ]] && ok "no network in the fence (connect failed)" || bad "network check: connect succeeded (rc=$rc)"
-
-  # The masked $HOME is a fresh empty tmpfs (bwrap >=0.13 preserves the
-  # original dir's ownership, so it is user-writable scratch - but the real
-  # contents are invisible and the host sees nothing written in it).
-  out="$("$FENCE_RUNNER" "$proj" -- 'ls -a $HOME' 2>&1)"; rc=$? # SC2016: $HOME expands in the fence (the masked one)
-  if [[ $rc -eq 0 && "$out" != *".ssh"* && "$out" != *".bashrc"* ]]; then
-    ok "\$HOME masked (no real dotfiles visible)"
+  out="$("$SANDBOX_RUNNER" "$proj" -- 'echo x' 2>&1)"; rc=$?
+  if [[ $rc -ne 0 && "$out" == *"not provisioned"* && "$out" == *".sandbox/Containerfile"* && "$out" == *"elevated-bash"* ]]; then
+    ok "sandbox fails with the provisioning-flow error"
   else
-    bad "\$HOME masking (rc=$rc)"
-  fi
-
-  if "$FENCE_RUNNER" "$proj" -- "touch $proj/fence-write" >/dev/null 2>&1 && [[ -f "$proj/fence-write" ]]; then
-    ok "project writable at its real path"
-  else
-    bad "project rw"
-  fi
-
-  out="$("$FENCE_RUNNER" "$proj" -- 'sudo fetch jq' 2>&1)"; rc=$?
-  if [[ $rc -ne 0 && "$out" != *"fetch: installed"* ]]; then
-    ok "'sudo fetch …' does not route (fail-closed)"
-  else
-    bad "'sudo fetch …' routed or succeeded (rc=$rc)"
+    bad "not-provisioned error (rc=$rc)"
+    note "$(head -n 6 <<<"$out")"
   fi
 }
 
 # ================================================================================
-check_fetch() {
-  echo "== fetch: the networked path"
-  if [[ "$SKIP_FETCH" -eq 1 ]]; then
-    skip "fetch (skipped by flag)"
+check_provisioning() {
+  echo "== provisioning: the gate round-trip (approve + deny)"
+  if [[ "$SKIP_PROVISIONING" -eq 1 ]]; then
+    skip "provisioning (skipped by flag)"
     return
   fi
-  local proj="$WORK_DIR/proj3"
-  mkdir -p "$proj"
-  local cname
-  cname="$(cd "$proj" && "$ENSURE_CONTAINER" "$proj" 2>/dev/null | tail -n1)"
-  [[ -n "$cname" ]] || { bad "ensure-container for the fetch project"; return; }
-
-  local out rc
-  out="$("$FENCE_RUNNER" "$proj" -- 'fetch jq' 2>&1)"; rc=$?
-  if [[ $rc -eq 0 && "$out" == *"fetch: installed"* ]]; then
-    ok "fetch jq (download + offline install)"
-  else
-    bad "fetch jq (rc=$rc)"
-    note "$(head -n 5 <<<"$out")"
+  if ! gate_available; then
+    skip "provisioning (gate not installed/running — set AGENT_SANDBOX_GATE_REPO)"
+    return
   fi
-  if (cd "$proj" && "$AGENT_SHELL" -c 'jq --version') >/dev/null 2>&1; then
-    ok "jq works in the container bash"
+  local proj="$WORK_DIR/proj-prov"
+  mkdir -p "$proj"
+  write_containerfile "$proj"
+  local hash
+  hash="$(project_hash "$proj")"
+
+  # Lint in the fence (the designed pre-elevation step).
+  local out rc
+  out="$("$FENCE_RUNNER" "$proj" -- 'sandbox-provision --check .sandbox/Containerfile' 2>&1)"; rc=$?
+  if [[ $rc -eq 0 && "$out" == *"base: alpine"* && "$out" == *"@install"* ]]; then
+    ok "--check runs in the fence (summary printed)"
   else
-    bad "jq not available in the container"
+    bad "--check in the fence (rc=$rc)"
+    note "$(head -n 6 <<<"$out")"
+  fi
+
+  # --- approve path ---------------------------------------------------------------
+  local logf="$WORK_DIR/prov-approve.log"
+  "$WAITER" --command "sandbox-provision $proj/.sandbox/Containerfile" --reason "verify provision" --cwd "$proj" >"$logf" 2>&1 &
+  local wpid=$!
+  sleep 2
+  local id
+  id="$(first_pending_id "$proj/.sandbox/Containerfile")"
+  if [[ -z "$id" ]]; then
+    bad "provision request not listed"
+    note "$(cat "$logf" 2>/dev/null)"
+    kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
+    return
+  fi
+  ok "provision request visible to the human (elevated list)"
+  if ! "$ELEVATED_CLI" resolve "$id" approve --reason "verify" 2>/dev/null; then
+    bad "approve failed"
+    kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
+    return
+  fi
+  wait "$wpid"; local wrc=$?
+  [[ $wrc -eq 0 ]] && ok "approved provision ran (waiter rc 0)" || { bad "provision rc=$wrc"; note "$(tail -n 5 "$logf")"; return; }
+
+  local imgs
+  imgs="$(podman images --filter "reference=agent-$hash:*" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null)"
+  [[ -n "$imgs" ]] && ok "image built (agent-$hash:<spechash>)" || bad "no image for $hash"
+  if podman container exists "agent-$hash" 2>/dev/null; then
+    ok "container created (agent-$hash)"
+  else
+    bad "no container agent-$hash"
+  fi
+
+  out="$("$SANDBOX_RUNNER" "$proj" -- 'echo works' 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$out" == *"works"* ]] && ok "sandbox command works" || bad "sandbox exec (rc=$rc)"
+
+  out="$("$SANDBOX_RUNNER" "$proj" -- 'timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"' 2>&1)"; rc=$?
+  [[ $rc -ne 0 ]] && ok "no network in the sandbox" || bad "sandbox network: connect succeeded"
+
+  local marker_uid
+  marker_uid="$("$SANDBOX_RUNNER" "$proj" -- 'touch .verify-keepid && stat -c %u .verify-keepid' 2>/dev/null | tail -n1)"
+  [[ "$marker_uid" == "$(id -u)" ]] \
+    && ok "sandbox files owned by the host user (keep-id)" \
+    || bad "keep-id uid='${marker_uid:-none}' (want $(id -u))"
+
+  if [[ -f "$proj/.sandbox/install-marker" ]]; then
+    local inst_uid
+    inst_uid="$(stat -c %u "$proj/.sandbox/install-marker")"
+    [[ "$inst_uid" == "$(id -u)" ]] \
+      && ok "@install phase ran (marker in the project, host-owned)" \
+      || bad "@install marker uid=$inst_uid (want $(id -u))"
+  else
+    bad "@install marker missing"
+  fi
+
+  # --- deny path --------------------------------------------------------------------
+  local proj2="$WORK_DIR/proj-deny"
+  mkdir -p "$proj2"
+  write_containerfile "$proj2"
+  local hash2
+  hash2="$(project_hash "$proj2")"
+  local logf2="$WORK_DIR/prov-deny.log"
+  "$WAITER" --command "sandbox-provision $proj2/.sandbox/Containerfile" --reason "verify provision deny" --cwd "$proj2" >"$logf2" 2>&1 &
+  local wpid2=$!
+  sleep 2
+  local id2
+  id2="$(first_pending_id "$proj2/.sandbox/Containerfile")"
+  if [[ -z "$id2" ]]; then
+    bad "deny request not listed"
+    kill "$wpid2" 2>/dev/null; wait "$wpid2" 2>/dev/null
+    return
+  fi
+  if ! "$ELEVATED_CLI" resolve "$id2" deny --reason "not now" 2>/dev/null; then
+    bad "deny resolve failed"
+    kill "$wpid2" 2>/dev/null; wait "$wpid2" 2>/dev/null
+    return
+  fi
+  wait "$wpid2"; local wrc2=$?
+  [[ $wrc2 -eq 3 ]] && ok "denied provision returns rc 3" || bad "deny rc=$wrc2 (want 3)"
+  grep -q 'DENIED' "$logf2" && ok "denial + reason returned to the agent" || bad "no DENIED text"
+  imgs="$(podman images --filter "reference=agent-$hash2:*" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null)"
+  [[ -z "$imgs" ]] && ok "denied: no image built" || bad "denied: image exists"
+  if podman container exists "agent-$hash2" 2>/dev/null; then
+    bad "denied: container exists"
+  else
+    ok "denied: no container"
+  fi
+}
+
+# ================================================================================
+check_statelessness() {
+  echo "== statelessness: the container is recreatable; the image is the env"
+  if [[ "$SKIP_PROVISIONING" -eq 1 ]]; then
+    skip "statelessness (skipped by flag)"
+    return
+  fi
+  local proj="$WORK_DIR/proj-state"
+  mkdir -p "$proj"
+  write_containerfile "$proj"
+  local hash
+  hash="$(project_hash "$proj")"
+
+  # Direct, host-side (verify runs as the human user — no gate needed).
+  if ! "$PROVISION" "$proj/.sandbox/Containerfile" >"$WORK_DIR/state-provision.log" 2>&1; then
+    bad "direct provision failed"
+    note "$(tail -n 5 "$WORK_DIR/state-provision.log")"
+    return
+  fi
+  ok "direct provision (host-side, no gate)"
+
+  podman stop "agent-$hash" >/dev/null 2>&1
+  local out rc
+  out="$("$SANDBOX_RUNNER" "$proj" -- 'echo back' 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$out" == *"back"* ]] \
+    && ok "stopped container → recreated from the image, command works (no approval)" \
+    || bad "recreation failed (rc=$rc)"
+
+  podman rm -f "agent-$hash" >/dev/null 2>&1
+  local img
+  while read -r img; do
+    [[ -n "$img" ]] && podman rmi "$img" >/dev/null 2>&1
+  done < <(podman images --filter "reference=agent-$hash:*" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null)
+  out="$("$SANDBOX_RUNNER" "$proj" -- 'echo x' 2>&1)"; rc=$?
+  if [[ $rc -ne 0 && "$out" == *"not provisioned"* ]]; then
+    ok "image deleted → the provisioning-flow error (a new approval)"
+  else
+    bad "post-rmi sandbox (rc=$rc)"
   fi
 }
 
@@ -249,12 +381,8 @@ check_elevation() {
     skip "elevation (skipped by flag)"
     return
   fi
-  if [[ ! -x "$WAITER" || ! -x "$ELEVATED_CLI" ]]; then
-    skip "elevation (gate binaries not installed — set AGENT_SANDBOX_GATE_REPO)"
-    return
-  fi
-  if ! sudo -n systemctl is-active --quiet elevation-gate 2>/dev/null; then
-    skip "elevation (gate service not running or sudo needs a password)"
+  if ! gate_available; then
+    skip "elevation (gate not installed/running — set AGENT_SANDBOX_GATE_REPO)"
     return
   fi
   local proj="$WORK_DIR/proj4"
@@ -388,22 +516,6 @@ for r in reqs:
       kill "$wpid5" 2>/dev/null; wait "$wpid5" 2>/dev/null
     fi
   fi
-}
-
-# ================================================================================
-check_statelessness() {
-  echo "== statelessness: the container is recreatable"
-  local proj="$WORK_DIR/proj5"
-  mkdir -p "$proj"
-  local cname
-  cname="$(cd "$proj" && "$ENSURE_CONTAINER" "$proj" 2>/dev/null | tail -n1)"
-  [[ -n "$cname" ]] || { bad "ensure-container"; return; }
-  podman rm -f "$cname" >/dev/null 2>&1
-  local out
-  out="$(cd "$proj" && "$AGENT_SHELL" -c 'echo back')"
-  [[ "$out" == *"back"* ]] \
-    && ok "killed container → recreated, command works" \
-    || bad "recreation failed"
 }
 
 # ================================================================================
