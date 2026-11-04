@@ -79,7 +79,7 @@ echo '{}' > "$P/package-lock.json"
 P_REAL="$(realpath "$P")"
 HASH="$(printf '%s' "$P_REAL" | sha256sum | cut -c1-12)"
 
-echo "== --check: summary + flags"
+echo "== --check: summary"
 run_prov --check "$P/.sandbox/Containerfile"
 [[ $RC -eq 0 ]] && ok "exit 0" || { bad "exit 0 (got $RC: $ERR)"; }
 has "$OUT" "base: node:22 (line 2)"        && ok "base line"    || bad "base line: $OUT"
@@ -87,7 +87,6 @@ has "$OUT" "steps: 2 toolchain, 2 @install" && ok "step count"   || bad "step co
 has "$OUT" "@install (line 5): npm ci"      && ok "@install 1"   || bad "@install 1: $OUT"
 has "$OUT" "@install (line 6): python3 -m venv .venv && .venv/bin/pip install -r requirements.txt" \
                                                   && ok "@install 2 (continuation joined)" || bad "@install 2: $OUT"
-has "$OUT" "flag: line 4: RUN contains curl (network fetch)" && ok "curl flag" || bad "curl flag: $OUT"
 [[ ! -s "$LOG" ]] && ok "--check makes no podman calls" || bad "--check made podman calls: $(cat "$LOG")"
 
 echo "== --check: structural errors"

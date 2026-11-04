@@ -354,10 +354,7 @@ Flow:
    no writes, no podman) — it runs inside the fence, because the
    provisioner installs to `/usr/local/bin` (a system path, visible ro in
    the fence; the only component that needs one, for exactly this reason).
-   It prints a summary (base image, step count, the `@install` lines) and
-   flags steps that fetch from the network (`curl`, `wget`, `git clone`,
-   `ADD http…`). The flags are for the human's eyes, not a gate: the agent
-   fixes what it can, and anything left flagged is what the human reviews.
+   It prints a summary (base image, step count, the `@install` lines).
    The agent carries the summary into the elevation request's `reason`
    (shown in the notification), so the human sees the lint context at the
    gate without opening the file — the file remains the review.
@@ -601,7 +598,7 @@ does not touch it. The content:
   the project if absent) → `sandbox-provision --check .sandbox/Containerfile`
   (in the fence) → `elevated-bash { command: "sandbox-provision
   .sandbox/Containerfile", reason: "<purpose> — <the --check summary: base,
-  step count, @install lines, flags>" }` → expect the call to block until
+  step count, @install lines>" }` → expect the call to block until
   the human reads the Containerfile and decides.
 - **The fence trailer**: what `[sandbox] …` means; writes outside the
   project → `elevated-bash`; a missing sandbox → the provisioning flow
@@ -731,7 +728,7 @@ fence for `--check`).
    provisioning-flow error (names `.sandbox/Containerfile` + the elevation
    call).
 4. **Provisioning round-trip**: the agent writes `.sandbox/Containerfile`;
-   `sandbox-provision --check` runs in the fence (summary + flags);
+   `sandbox-provision --check` runs in the fence (summary);
    `elevated-bash { command: "sandbox-provision .sandbox/Containerfile",
    reason: … }` triggers a desktop notification showing the exact command +
    reason; approving builds the image (verify the tag

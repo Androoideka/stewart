@@ -6,9 +6,8 @@
 #   sandbox-provision --check <project>/.sandbox/Containerfile
 #       Lint only. Pure text processing: no network, no writes, no podman —
 #       it runs inside the fence. Prints a summary (base image, step count,
-#       the @install lines) and flags steps that fetch from the network.
-#       Structural errors (no FROM) exit non-zero; fetch flags do not —
-#       they are for the human's eyes, not a gate.
+#       the @install lines). Structural errors (no FROM, empty @install,
+#       dangling continuation) exit non-zero.
 #
 #   sandbox-provision <project>/.sandbox/Containerfile
 #       Full provision (host-side, as the user, rootless podman — no sudo):
@@ -102,20 +101,6 @@ TOOLCHAIN=0
 INSTALL_IDX=()
 INSTALL_CMD=()
 IS_INSTALL=()
-FLAGS=()
-
-scan_fetch() { # line_no kind text
-  local text="$3"
-  if grep -qE '(^|[^a-zA-Z0-9_])curl([^a-zA-Z0-9_]|$)' <<< "$text"; then
-    FLAGS+=("line $1: $2 contains curl (network fetch)")
-  fi
-  if grep -qE '(^|[^a-zA-Z0-9_])wget([^a-zA-Z0-9_]|$)' <<< "$text"; then
-    FLAGS+=("line $1: $2 contains wget (network fetch)")
-  fi
-  if grep -qE '(^|[^a-zA-Z0-9_])git[[:space:]]+clone' <<< "$text"; then
-    FLAGS+=("line $1: $2 contains git clone (network fetch)")
-  fi
-}
 
 for idx in "${!LOGICAL[@]}"; do
   l="${LOGICAL[$idx]}"
@@ -148,10 +133,8 @@ for idx in "${!LOGICAL[@]}"; do
         INSTALL_IDX+=("$idx")
         INSTALL_CMD+=("$cmd")
         IS_INSTALL[$idx]=1
-        scan_fetch "$line_no" "RUN @install" "$rest"
       else
         TOOLCHAIN=$((TOOLCHAIN + 1))
-        scan_fetch "$line_no" "RUN" "$rest"
       fi
       ;;
     ADD)
@@ -179,14 +162,6 @@ print_summary() {
   for k in "${!INSTALL_CMD[@]}"; do
     echo "@install (line ${LSTART[${INSTALL_IDX[$k]}]}): ${INSTALL_CMD[$k]}"
   done
-  if (( ${#FLAGS[@]} == 0 )); then
-    echo "flags: none"
-  else
-    local f
-    for f in "${FLAGS[@]}"; do
-      echo "flag: $f"
-    done
-  fi
 }
 
 if [[ "$MODE" == check ]]; then

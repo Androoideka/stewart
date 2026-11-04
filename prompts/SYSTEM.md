@@ -32,8 +32,7 @@ through this flow:
    if the project has no lockfile, write one first.
 2. **Lint it in the fence**: `sandbox-provision --check
    .sandbox/Containerfile` — prints the summary (base image, step count, the
-   @install lines) and flags steps that fetch from the network. Fix what it
-   flags.
+   @install lines).
 3. **Request elevation**: `elevated-bash { command: "sandbox-provision
    .sandbox/Containerfile", reason: "<purpose> — <the --check summary>" }`.
    The human reads the Containerfile and decides; the call blocks until they

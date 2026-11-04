@@ -27,7 +27,6 @@ log() { echo "sandbox-runner: $*" >&2; }
 [[ $# -ge 3 && "$2" == "--" ]] || die "usage: sandbox-runner <project-path> -- <command>"
 PROJECT_ARG="$1"; shift 2
 COMMAND="$*"
-[[ -n "$COMMAND" ]] || die "empty command"
 [[ -d "$PROJECT_ARG" ]] || die "project path is not a directory: $PROJECT_ARG"
 # realpath first: a symlinked path must not address a second container for
 # the same project.

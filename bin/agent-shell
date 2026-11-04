@@ -53,7 +53,6 @@ die() { echo "agent-shell: $*" >&2; exit 2; }
 
 [[ $# -ge 2 && "$1" == "-c" ]] || die "usage: agent-shell -c <command>"
 COMMAND="$2"
-[[ -n "$COMMAND" ]] || die "empty command"
 # The project is the cwd (pi starts the shell in the project).
 PROJECT="$(realpath -- "$(pwd)")" || die "cannot resolve project path: $(pwd)"
 

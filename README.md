@@ -29,8 +29,7 @@ through the provisioning flow:
    lines that install from the project's lockfiles.
 2. The agent lints it in the fence: `sandbox-provision --check
    .sandbox/Containerfile` — pure text processing (no network, no podman,
-   no writes); prints the summary (base, step count, the @install lines)
-   and flags steps that fetch from the network.
+   no writes); prints the summary (base, step count, the @install lines).
 3. The agent requests elevation: `elevated-bash { command: "sandbox-provision
    .sandbox/Containerfile", reason: "…" }`. You read the Containerfile and
    decide — desktop notification or the `elevated` CLI.
