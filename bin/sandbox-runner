@@ -74,16 +74,19 @@ FLOW
   log "recreating container $CONTAINER from image $IMAGE (same approved spec — no new approval)"
   mkdir -p "$HOME_DIR"
   # Must stay in sync with sandbox-provision's container creation.
+  # --entrypoint /bin/bash: the image's ENTRYPOINT (if the agent set one)
+  # must not wrap the supervisor; the support layer guarantees bash.
   podman create \
     --name "$CONTAINER" \
     --userns=keep-id \
     --network=none \
+    --entrypoint /bin/bash \
     -v "$PROJECT:$PROJECT:rw" \
     -v "$HOME_DIR:/home/agent:rw" \
     -e HOME=/home/agent \
     -w "$PROJECT" \
     "$IMAGE" \
-    sleep infinity >/dev/null
+    -c "exec sleep infinity" >/dev/null
   podman start "$CONTAINER" >/dev/null
 elif [[ "$(podman inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != "true" ]]; then
   log "starting existing container $CONTAINER"
