@@ -1,14 +1,15 @@
 /**
- * agent-sandbox pi extension — the two host tools.
+ * agent-sandbox pi extension — the two non-built-in tools.
  *
- *   host-bash      → fence-runner (bash): the fenced host shell
- *                    (ro host, rw project, no network, $HOME invisible)
+ *   sandbox        → sandbox-runner (bash): the project's container
+ *                    (provisioned from the approved Containerfile; no
+ *                    network; frozen environment)
  *   elevated-bash  → elevation-waiter (Rust): the human-gated host shell
  *
  * A thin adapter: each tool's execute() spawns the corresponding host-side
- * runner and streams its output back. The built-in `bash` tool is routed
- * to the project container via shellPath (agent-shell) and is not touched
- * here; the standard host file tools are not active (defaultTools: ["bash"]).
+ * runner and streams its output back. The built-in `bash` tool is the
+ * fence (shellPath → agent-shell → fence-runner) and is not touched here;
+ * the standard host file tools are not active (defaultTools: ["bash"]).
  *
  * elevation-waiter exit-code contract (agent-elevation-gate repo):
  *   0  approved, command succeeded
@@ -21,7 +22,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 const home = process.env.HOME ?? "";
-const FENCE_RUNNER = process.env.AGENT_SANDBOX_FENCE_RUNNER ?? `${home}/.local/bin/fence-runner`;
+const SANDBOX_RUNNER = process.env.AGENT_SANDBOX_RUNNER ?? `${home}/.local/bin/sandbox-runner`;
 const WAITER = process.env.AGENT_SANDBOX_WAITER ?? `${home}/.local/bin/elevation-waiter`;
 
 // Model-facing output limits (mirror the built-in bash tool: tail kept).
@@ -120,20 +121,19 @@ function toolResult(res: RunnerResult, exitLine: (code: number) => string) {
 
 export default function (pi: ExtensionAPI) {
   pi.registerTool({
-    name: "host-bash",
-    label: "Host Bash (fenced)",
+    name: "sandbox",
+    label: "Sandbox (project container)",
     description: [
-      "Execute a shell command on the host inside a read-only fence.",
-      "The project directory is readable and writable at its real path; everything else on the host is read-only reference (system files, docs, data disks).",
-      "No network: curl, wget, git clone all fail. $HOME and /root are invisible.",
-      "Reserved first word: `fetch <pkg> [<pkg> …]` installs Arch packages into the container without approval — the only command that reaches the network.",
-      "Writes outside the project require elevated-bash.",
+      "Execute a shell command in the project's container.",
+      "The environment is what the approved Containerfile says it is — toolchains and project deps were baked in at provisioning, and the environment is frozen until re-provisioned. No network: curl, wget, npm install, pip install all fail.",
+      "The project is mounted read-write at its real path; files you create are owned by the host user. Project state (node_modules, .venv, build artifacts) persists in the project.",
+      "If the sandbox is not provisioned yet, the error names the flow: write .sandbox/Containerfile, lint it (sandbox-provision --check), request elevation (elevated-bash with command \"sandbox-provision .sandbox/Containerfile\").",
     ].join(" "),
     parameters: Type.Object({
       command: Type.String({ description: "The shell command to run (pipes, redirects, all of it)" }),
     }),
     execute: async (_toolCallId, { command }, signal, onUpdate, ctx) => {
-      const res = await run(FENCE_RUNNER, [ctx.cwd, "--", command], signal, onUpdate);
+      const res = await run(SANDBOX_RUNNER, [ctx.cwd, "--", command], signal, onUpdate);
       return toolResult(res, (code) => `Command exited with code ${code}`);
     },
   });
