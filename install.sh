@@ -86,12 +86,7 @@ log "installed scripts to $BIN_DIR"
 rm -rf "$EXT_DIR"
 mkdir -p "$(dirname "$EXT_DIR")"
 cp -r "$REPO_DIR/pi/extensions/agent-sandbox" "$EXT_DIR"
-if command -v npm >/dev/null 2>&1; then
-  (cd "$EXT_DIR" && npm install --omit=dev --no-audit --no-fund)
-  log "installed extension to $EXT_DIR (with node_modules)"
-else
-  log "installed extension to $EXT_DIR (no npm on host — pi resolves typebox from its own install)"
-fi
+log "installed extension to $EXT_DIR (its package.json declares typebox; pi installs the extension's deps itself)"
 # The system prompt (the world description) is user-managed global content —
 # install does not touch it.
 
