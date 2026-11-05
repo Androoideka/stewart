@@ -74,14 +74,14 @@ rootless `registries.conf` (if absent) → scripts (`agent-shell`,
 + the extension → the gate (latest-release binaries + system user + systemd
 unit + D-Bus policy) → pi-bolt (the **latest release**, see Trust steps) →
 the three settings keys (surgical merge into the **agent directory** — your
-main `~/.pi/agent` by default) → the `pi-sandbox` launcher.
+main `~/.pi/agent` by default) → the `pishi` launcher.
 
 The sandboxed pi **is your pi**: it uses your main agent directory
 (`~/.pi/agent`) — one `settings.json`, one session history, one model
 registry, no duplicated setup. install.sh adds the three contract keys to
 your `settings.json` (surgical, file-level backup on change); everything
 else that is yours — packages, theme, provider config — is untouched.
-`pi-sandbox` just sets `PI_CODING_AGENT_DIR` to that dir and execs pi-bolt.
+`pishi` runs the project guard in the cwd, sets `PI_CODING_AGENT_DIR` to that dir, and execs pi-bolt.
 
 **Your system prompt is yours too**: `prompts/SYSTEM.md` is reference
 content for the world description (the three tools, the sandbox flow, the
@@ -91,15 +91,15 @@ fence trailer, git, results). Merge it into your global `SYSTEM.md`
 ## Running the sandboxed pi
 
 ```sh
-pi-sandbox            # launches pi-bolt (installed by install.sh) with the
-                      # sandbox's agent dir (your main ~/.pi/agent by default);
-                      # cd into a project first
+pishi                 # the launcher: project guard in the cwd, then pi-bolt
+                      # (installed by install.sh) with the sandbox's agent dir
+                      # (your main ~/.pi/agent); cd into a project first
 ```
 
 pi-bolt is the AOT-compiled pi — one native executable, no node needed on
 the host. The host pi-bolt talks to the same rootless podman and the same
 project directories; nothing else is shared with other pi installs.
-A plain `pi` (node) also works if you prefer it — `pi-sandbox` uses
+A plain `pi` (node) also works if you prefer it — `pishi` uses
 pi-bolt when present, otherwise `pi`.
 
 ## Layout
@@ -107,6 +107,7 @@ pi-bolt when present, otherwise `pi`.
 ```
 DESIGN.md                 the design (canonical)
 bin/agent-shell           the bash tool's shellPath — the bwrap fence
+bin/pishi                 the launcher: project guard, then pi-bolt
 bin/sandbox-runner        the sandbox tool's runner (podman exec; recovery)
 bin/sandbox-provision     approved build + container creation (host-side)
 extension/index.ts        the pi extension: sandbox + elevated-bash
@@ -118,7 +119,7 @@ prompts/SYSTEM.md         reference content for your global system prompt
 install.sh / uninstall.sh / verify.sh
 ```
 
-Installed to: `~/.local/bin/` (scripts + `pi-sandbox` + waiter/askpass/elevated
+Installed to: `~/.local/bin/` (scripts + `pishi` + waiter/askpass/elevated
 + the `pi-bolt` link), `/usr/local/bin/` (`elevation-gate`),
 `~/.local/share/agent-sandbox/` (extension),
 `~/.pi/agent/` (your main agent dir — install.sh adds the three contract

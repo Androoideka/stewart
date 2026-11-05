@@ -634,6 +634,7 @@ agent-sandbox/
 ├── verify.sh                 # asserts the invariants; CI-runnable
 ├── bin/
 │   ├── agent-shell           # bash: the bash tool's shellPath — the bwrap fence
+│   ├── pishi                 # the launcher: project guard, then pi-bolt
 │   ├── sandbox-runner        # bash: the sandbox tool's runner (podman exec; missing-container recovery)
 │   └── sandbox-provision     # bash: approved build + container creation (host-side)
 ├── extension/                # the pi extension (TS): registers sandbox, elevated-bash
