@@ -1,5 +1,5 @@
 {
   "shellPath": "~/.local/bin/agent-shell",
   "defaultTools": ["bash"],
-  "extensions": ["~/.local/share/agent-sandbox/extension"]
+  "extensions": ["~/.pi/agent/extensions/agent-sandbox"]
 }

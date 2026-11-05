@@ -9,24 +9,26 @@
 # Usage:  ./install.sh          (re-runnable; every step is check-then-act)
 #
 # Run from the repo checkout. The steps:
-#   1. prerequisites (podman, bwrap, slirp4netns, git, sudo, python3, dbus, curl)
+#   1. prerequisites (podman, bwrap, slirp4netns, git, sudo, jq, dbus, curl)
 #   2. rootless podman registries.conf (if absent)
-#   3. scripts → ~/.local/bin, extension → ~/.local/share/agent-sandbox
+#   3. scripts → ~/.local/bin, extension → the agent directory's extensions/
 #   4. gate: latest-release binaries + system user + systemd unit + D-Bus policy
 #   5. pi-bolt: the latest release (installer + binary checksum-verified,
 #      release Ed25519-signed — see README "Trust steps")
-#   6. settings: the three sandbox keys, applied surgically to your main
-#      pi's agent directory (~/.pi/agent; backup kept)
+#   6. settings: the three contract keys, written from scratch to your
+#      main pi's agent directory (~/.pi/agent)
 
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="$HOME/.local/bin"
-ASSETS_DIR="$HOME/.local/share/agent-sandbox"
 # The agent directory is your main pi's dir (~/.pi/agent) — the sandboxed
 # pi IS your pi: one config, one session history, one model registry.
 AGENT_DIR="$HOME/.pi/agent"
 SETTINGS_FILE="$AGENT_DIR/settings.json"
+# The extension lives in the agent directory's extensions/ — pi's standard
+# layout (settings at the root, extensions below it).
+EXT_DIR="$AGENT_DIR/extensions/agent-sandbox"
 
 # External components — latest release + SHA256SUMS-verified (README "Trust steps"):
 GATE_REPO="${AGENT_SANDBOX_GATE_REPO:-}"  # the Rust gate repo; unset until it exists (that step is skipped)
@@ -53,7 +55,7 @@ check_prereq bwrap       bubblewrap
 check_prereq slirp4netns slirp4netns
 check_prereq git         git
 check_prereq sudo        sudo
-check_prereq python3     python
+check_prereq jq          jq
 check_prereq curl        curl
 [[ -S /run/dbus/system_bus_socket ]] || missing_pkgs+=(dbus)
 if [[ -n "${XDG_RUNTIME_DIR:-}" && ! -S "$XDG_RUNTIME_DIR/bus" ]] && ! command -v dbus-run-session >/dev/null 2>&1; then
@@ -88,14 +90,14 @@ install -m 755 \
   "$BIN_DIR/"
 log "installed scripts to $BIN_DIR"
 
-rm -rf "$ASSETS_DIR"
-mkdir -p "$ASSETS_DIR"
-cp -r "$REPO_DIR/extension" "$ASSETS_DIR/extension"
+rm -rf "$EXT_DIR"
+mkdir -p "$(dirname "$EXT_DIR")"
+cp -r "$REPO_DIR/pi/extensions/agent-sandbox" "$EXT_DIR"
 if command -v npm >/dev/null 2>&1; then
-  (cd "$ASSETS_DIR/extension" && npm install --omit=dev --no-audit --no-fund)
-  log "installed extension to $ASSETS_DIR/extension (with node_modules)"
+  (cd "$EXT_DIR" && npm install --omit=dev --no-audit --no-fund)
+  log "installed extension to $EXT_DIR (with node_modules)"
 else
-  log "installed extension to $ASSETS_DIR/extension (no npm on host — pi resolves typebox from its own install)"
+  log "installed extension to $EXT_DIR (no npm on host — pi resolves typebox from its own install)"
 fi
 # prompts/SYSTEM.md is reference content for your global system prompt —
 # user-managed, not installed (merge it into ~/.pi/agent/SYSTEM.md yourself).
@@ -118,8 +120,9 @@ install_gate() {
   local base tag
   base="https://github.com/${GATE_REPO}/releases/latest/download"
   tag="$(curl -fsSL --retry 3 "https://api.github.com/repos/${GATE_REPO}/releases/latest" \
-          | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')" \
+          | jq -r .tag_name)" \
     || die "gate: could not resolve the latest release of ${GATE_REPO}"
+  [[ -n "$tag" ]] || die "gate: no tag_name in the release response"
   local artifact="agent-elevation-gate-${tag}-x86_64-gnu.tar.gz"
   local tmp
   tmp="$(mktemp -d)"
@@ -169,49 +172,12 @@ install_pi_bolt() {
 }
 install_pi_bolt
 
-# --- 6. settings (surgical merge) -----------------------------------------------------------
-python3 - "$REPO_DIR" "$SETTINGS_FILE" <<'PYEOF'
-import json, os, sys
-
-repo, path = sys.argv[1], sys.argv[2]
-data = {}
-if os.path.exists(path):
-    with open(path) as f:
-        data = json.load(f)
-with open(os.path.join(repo, "pi", "settings.json")) as f:
-    contract = json.load(f)
-
-def expand(v):
-    if isinstance(v, str) and v.startswith("~"):
-        return os.path.expanduser(v)
-    if isinstance(v, list):
-        return [os.path.expanduser(x) if isinstance(x, str) and x.startswith("~") else x for x in v]
-    return v
-
-changed = []
-for k, v in contract.items():
-    v = expand(v)
-    if data.get(k) != v:
-        data[k] = v
-        changed.append(k)
-
-os.makedirs(os.path.dirname(path), exist_ok=True)
-if changed:
-    backup = None
-    if os.path.exists(path):
-        backup = path + ".bak-agent-sandbox"
-        with open(path) as f:
-            content = f.read()
-        with open(backup, "w") as f:
-            f.write(content)
-    with open(path, "w") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
-    suffix = f" (backup: {backup})" if backup else ""
-    print(f"install: settings: updated keys: {', '.join(changed)}{suffix}")
-else:
-    print("install: settings: already up to date")
-PYEOF
+# --- 6. settings (written from scratch) ---------------------------------------------------------
+# The agent directory's settings file is the sandbox's: the three contract
+# keys, nothing else. An existing file is overwritten.
+mkdir -p "$(dirname "$SETTINGS_FILE")"
+sed "s|\"~|\"$HOME|g" "$REPO_DIR/pi/settings.json" > "$SETTINGS_FILE"
+log "wrote $SETTINGS_FILE (the three contract keys, from scratch)"
 
 # --- summary -------------------------------------------------------------------------------
 echo
