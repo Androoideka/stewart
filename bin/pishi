@@ -1,21 +1,9 @@
 #!/usr/bin/env bash
 #
-# pishi — the launcher: run the project guard, then start pi with the
-# sandbox's agent directory (see DESIGN.md "The project guard").
-#
-# The working directory must be problem-free before the first command:
-#   - the project is a git work tree (auto-init is guarded);
-#   - auto-init refuses rclone (network) mounts and directories over the
-#     file-count cap.
-#
-# An existing work tree (this path or a parent repo) is always allowed, no
-# init — this is also the check that prevents re-initializing an existing
-# repo or nesting one inside a parent repo.
-#
-# Prefers pi-bolt once it is installed; plain pi works too.
-#
-# Exit: 0 = started; 2 = refused (the reason is on stderr — the session is
-# not started in this directory).
+# pishi — launcher for the sandboxed pi: runs the project guard in the
+# cwd (ensures the project is a git work tree; DESIGN.md "The project
+# guard"), then execs pi-bolt (or pi).
+
 
 set -euo pipefail
 

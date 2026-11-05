@@ -1,22 +1,15 @@
 #!/usr/bin/env bash
 #
-# install.sh — idempotent top-level installer for agent-sandbox.
-#
-# Zero-build: nothing is compiled. Scripts come from this repo; the gate
-# binaries and pi-bolt come from their latest releases, checksum-verified
-# against the release's SHA256SUMS (pi-bolt: release-signed as well).
-#
-# Usage:  ./install.sh          (re-runnable; every step is check-then-act)
-#
-# Run from the repo checkout. The steps:
-#   1. prerequisites (podman, bwrap, slirp4netns, git, sudo, jq, dbus, curl)
-#   2. rootless podman registries.conf (if absent)
+# install.sh — zero-build install. Never compiles; in order:
+#   1. host + prerequisite packages (installs missing ones)
+#   2. pi-bolt — always the latest release (the release's own install.sh
+#      verifies the binary against SHA256SUMS + the release's Ed25519
+#      signature; install.sh verifies that install.sh before running it)
 #   3. scripts → ~/.local/bin, extension → the agent directory's extensions/
-#   4. gate: latest-release binaries + system user + systemd unit + D-Bus policy
-#   5. pi-bolt: the latest release (installer + binary checksum-verified,
-#      release Ed25519-signed — see README "Trust steps")
-#   6. settings: the three contract keys, written from scratch to your
-#      main pi's agent directory (~/.pi/agent)
+#   4. the gate from the latest release of the gate repo (checksum-verified)
+#   5. writes the agent directory's settings.json from scratch (the contract)
+# Idempotent: every step is check-then-act.
+
 
 set -euo pipefail
 
@@ -99,8 +92,8 @@ if command -v npm >/dev/null 2>&1; then
 else
   log "installed extension to $EXT_DIR (no npm on host — pi resolves typebox from its own install)"
 fi
-# prompts/SYSTEM.md is reference content for your global system prompt —
-# user-managed, not installed (merge it into ~/.pi/agent/SYSTEM.md yourself).
+# The system prompt (the world description) is user-managed global content —
+# install does not touch it.
 
 # --- 4. gate: latest-release binaries + system user + unit + D-Bus policy -----
 fetch_verified() {

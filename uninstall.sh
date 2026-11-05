@@ -1,17 +1,13 @@
 #!/usr/bin/env bash
 #
-# uninstall.sh — removes what install.sh installed.
-#
-# Removes: the gate (unit, D-Bus policy, binaries), the five bin scripts,
-# the waiter/askpass/elevated binaries,
-# the assets dir, the cache root, the named containers agent-*, and the
-# three settings keys — but only when they match the sandbox values (a
-# user-changed value is left alone).
-#
-# Keeps: the elevation-gate system user (remove with: sudo userdel
-# elevation-gate), project directories and their .sandbox/ dirs, and every
-# other settings key. Old images are kept too (gc: not v1, see
-# DESIGN.md "Open questions").
+# uninstall.sh — removes what install.sh installed: the scripts, pi-bolt
+# (link + ~/.pi-bolt), the extension (the agent directory's
+# extensions/agent-sandbox), the per-project cache root, the gate service
+# + binaries + bus config + system user, and settings.json (install wrote
+# it from scratch, so removing it is the exact inverse).
+# Deliberately NOT removed: containers/images (podman manages them),
+# session data, the project, anything outside the agent directory.
+
 
 set -euo pipefail
 

@@ -1,27 +1,10 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2329,SC2015,SC2016,SC2001
-#   SC2329: check_* / ok / bad / skip / note / first_pending_id are invoked via
-#           the dynamic dispatch at the bottom ("$c") — shellcheck can't see that.
-#   SC2015: the `[[ … ]] && ok … || bad …` form is safe here because ok/bad
-#           always return 0.
-#   SC2016: 'ls -a $HOME' must expand inside the fence (the masked $HOME).
-#   SC2001: note() line-prefixes — no parameter-expansion equivalent.
 #
-# verify.sh — asserts the sandbox invariants (DESIGN.md "Verification
-# checklist"). Runs on the host; each check is independent and uses its
-# own scratch project under /tmp (removed on exit).
-#
-# Usage:
-#   ./verify.sh                          # all checks
-#   ./verify.sh --list                   # list check names
-#   ./verify.sh --only <name> [name…]    # run only the named checks
-#   ./verify.sh --skip-provisioning      # skip the checks that build images
-#                                        # (they pull a base: networked)
-#   ./verify.sh --skip-elevation         # skip the gate round-trip
-#   ./verify.sh --gate-restart           # also: SIGKILL the gate mid-request
-#                                        # (needs sudo; opt-in by design)
-#
-# Exits 0 if every executed check passed.
+# verify.sh — checks the sandbox invariants end-to-end (DESIGN.md
+# "Verification"). Each check is a function named after its invariant;
+# --list / --only <name> / --skip-provisioning / --skip-elevation.
+# Prints PASS/FAIL/NOTE lines + a summary; exit non-zero on failure.
+
 
 set -uo pipefail
 

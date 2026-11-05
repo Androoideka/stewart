@@ -1,51 +1,10 @@
 #!/usr/bin/env bash
 #
-# agent-shell — the `bash` tool's shellPath (the fence; see DESIGN.md).
-#
-# Usage:  agent-shell -c <command>        (cwd = the project directory)
-#
-# pi starts the configured shellPath as `agent-shell -c <command>` with
-# cwd = the project; the project is resolved from the cwd (realpath
-# first: a symlinked path must not become a second project for the same
-# directory). User !/!! commands use the same resolved shell — they land
-# in the fence too.
-#
-# The command runs as `bash -c <command>` inside a bubblewrap fence; the
-# shell never re-parses it (pipes, redirects, all of it are interpreted by
-# the shell inside the fence). Policy (hardcoded):
-#
-#   - the project rw at its real path — the only writable real path
-#   - $HOME and /root masked with fresh tmpfs, before the project bind
-#     (the project lands last, so it appears at its real absolute path
-#     while the rest of the home is invisible)
-#   - everything else read-only (the host as reference: system files, docs,
-#     data disks): --ro-bind / / plus every real mount point found in
-#     /proc/self/mountinfo, bound ro at its real path
-#   - /tmp replaced by a fresh writable tmpfs; /run* excluded (the podman,
-#     D-Bus, Wayland and ssh-agent sockets live in /run/user/1000 — a "no
-#     net" fence that can reach them has a host control channel);
-#     pseudo-filesystems excluded
-#   - fresh minimal /dev
-#   - user+pid+ipc+uts+cgroup+net namespaces — no network in the fence
-#   - the caller's own uid (bwrap's unprivileged user namespace maps it
-#     into the namespace); no setuid binary anywhere in the system
-#
-# There are no reserved words: every command lands in the fence (the
-# agent's autonomous network surface is zero).
-#
-# Fail-closed: the command is one opaque argv element (no interpolation);
-# a mountinfo parse bug can only mangle a read-only bind (bwrap errors on
-# a bad source path and the command doesn't run); the only writable bind
-# (the project) never comes from mountinfo.
-#
-# Output: the command's stdout/stderr and exit code, plus a one-line
-# trailer when stderr shows a fence-caused failure — matched on the stderr
-# pattern regardless of exit code, so a permission failure mid-chain (a
-# later command succeeds and rc ends up 0) still gets flagged. A
-# bwrap-level failure (the fence could not start) is reported as a
-# harness error, never with a fence trailer.
-#
-# Debug: AGENT_SANDBOX_DEBUG_LOG=<file> appends the full bwrap argv.
+# agent-shell — the bash tool of the sandbox: runs the command in a bwrap
+# fence (host ro, project rw at its real path, no network, $HOME masked).
+# See DESIGN.md "The fence" for the policy and the fail-closed argument.
+# Debug: AGENT_SANDBOX_DEBUG_LOG=/tmp/fence.log appends the exact bwrap argv.
+
 
 set -euo pipefail
 

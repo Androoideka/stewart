@@ -1,32 +1,12 @@
 #!/usr/bin/env bash
 #
-# sandbox-provision — provisions the project's sandbox (see DESIGN.md).
-#
-# Usage:
-#   sandbox-provision <project>/.sandbox/Containerfile
-#       (host-side, as the user, rootless podman — no sudo):
-#       podman build --net slirp4netns with the project as the build
-#       context (the file is built as-is — nothing is injected or removed),
-#       tag the image agent-<hash>, then create/recreate the container
-#       agent-<hash> (--network=none, project rw at the same path, home
-#       rw, keep-id). Prints the image and the container.
-#
-# The build always runs: podman's layer cache is content-aware (a COPY
-# layer hashes the file's content), so a changed Containerfile or lockfile
-# re-runs exactly the layers that depend on it, and an unchanged spec is
-# all cache hits. There is no spec hash to keep in sync with the build
-# inputs — the cache is the staleness control.
-#
-# The Containerfile must live in <project>/.sandbox/ — the project is
-# derived from its location.
-#
-# Naming (must stay in sync with sandbox-runner):
-#   hash      = sha256(realpath(project))[:12]
-#   image     = agent-<hash>
-#   container = agent-<hash>
-#
-# Exit: 0 success; 2 usage error; 1 build failure (the existing container
-# is left untouched).
+# sandbox-provision — the approved, host-side build step (DESIGN.md
+# "Provisioning"). Usage: sandbox-provision <Containerfile>
+# Builds the image from the file as-is (no injection; the file is never
+# modified), tags it agent-<hash>, and creates the runtime container
+# (--network=none, keep-id, project rw at its real path). Rootless podman,
+# no sudo.
+
 
 set -euo pipefail
 

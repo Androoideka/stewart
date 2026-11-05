@@ -1,23 +1,11 @@
 #!/usr/bin/env bash
 #
-# sandbox-runner — the `sandbox` tool's host-side runner (see DESIGN.md).
-#
-# Usage:  sandbox-runner <project-path> -- <command>
-#
-# Runs the command as `sh -c <command>` in the project's container
-# (agent-<hash>, hash = sha256(realpath(project))[:12]; the image carries
-# the same name), as the host user's own uid (keep-id: files the agent
-# creates in the project are owned by the host user). The runtime container has no network, and the environment is
-# frozen — it is what the approved Containerfile says it is; there are no
-# runtime installs.
-#
-# Recovery: the container is disposable; the image + Containerfile are the
-# environment. A missing container is recreated from the existing image
-# (same approved spec — no new approval). A missing image is a
-# re-provision (a new approval) — the error names the flow.
-#
-# Exit: the command's exit code. A podman-level failure (rc 125) is
-# reported as a harness error, never as a command failure.
+# sandbox-runner — the container shell for the `sandbox` tool: podman exec
+# into agent-<hash> (hash = sha256(realpath(project))[:12]). Starts a
+# stopped container; a missing image fails with the provisioning flow (a
+# missing image is a re-provision, which is a new approval).
+# Debug: AGENT_SANDBOX_DEBUG_LOG appends the exact podman argv.
+
 
 set -euo pipefail
 
