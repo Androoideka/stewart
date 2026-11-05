@@ -138,10 +138,10 @@ host (CachyOS, user androoideka, rootless podman)
 provisioning (on demand, human-approved):
   agent writes .sandbox/Containerfile (in the project)
   agent lints in the fence:  sandbox-provision --check .sandbox/Containerfile
+  agent links the baked dep dirs into the project (symlinks, in the fence)
   agent: elevated-bash { command: "sandbox-provision .sandbox/Containerfile", reason }
-  sandbox-provision (bash, host-side; networked during build/install only)
-    ├─ podman build --net slirp4netns ──► image agent-<hash>:<spechash> (toolchain)
-    └─ podman run   --net slirp4netns, project rw ──► @install steps (npm ci, pip, …)
+  sandbox-provision (bash, host-side; networked during the build only)
+    └─ podman build --net slirp4netns ──► image agent-<hash>:<spechash> (toolchain + deps at /deps)
 ```
 
 One pi extension (thin adapter), one Rust gate service, two host-side
@@ -312,35 +312,41 @@ Contract:
 - Toolchain lines: ordinary `RUN` steps (`pacman -S nodejs npm`, rustup,
   …) — baked into the image, run as root at build time, container-internal
   only.
-- Dependency lines: `RUN @install <cmd>` — a provisioning-time step, run
-  with the project mounted rw at its real path, as the host user's uid
-  (keep-id), outbound network (slirp). The convention is for project
-  dependencies: `RUN @install npm ci` (from the project's
-  package-lock.json), `RUN @install python -m venv .venv &&
-  .venv/bin/pip install -r requirements.txt`. `sandbox-provision` splits
-  the file: unmarked lines → the image build; `@install` lines → the
-  install phase. One file, one review. The marker is repo-owned, not an
-  ecosystem convention (the closest analog is devcontainers'
-  `postCreateCommand`); a separate install file would double the review
-  surface. Not baked into the image, because of mount semantics: the
-  runtime container bind-mounts the project at its real path, and a
-  bind mount is opaque — content the image has at the mount point is
-  hidden. Deps baked at the project path are invisible at runtime
-  (shadowed by the host dir); deps baked elsewhere are not the
-  project's deps. Project deps must therefore be installed into the
-  project after the mount exists — that is this phase. The same wall is
-  why devcontainers have `postCreateCommand`: the ecosystem does not
-  bake workspace deps either. Baking still works for the toolchain
-  (node, compilers — they live in `/usr`, outside the mount); only
-  project-path deps are the problem. Build caching makes the rebuild
-  cost about the same either way (a changed spec re-runs only the
-  layers after the change) — the deciding factor is where the files
-  end up, not the cost. One accepted failure mode: a Containerfile
-  that `COPY`s project files and `RUN`s an install at the project path
-  builds fine and is silently shadowed at runtime; the runtime error
-  (missing module) is clear, the fix is one line (`@install`), and
-  detecting that combination statically is the machinery this design
-  avoids — it goes through the designed loop.
+- Dependency lines: ordinary `RUN` steps that bake the project's deps at
+  `/deps` from the project's lockfiles: `COPY package-lock.json /deps/`
+  + `RUN cd /deps && npm ci` (→ `/deps/node_modules`), `RUN python -m
+  venv /deps/.venv && /deps/.venv/bin/pip install -r requirements.txt`
+  (→ `/deps/.venv`). Baking at `/deps` — not the project path — is what
+  the mount semantics require: the runtime container bind-mounts the
+  project at its real path, and a bind mount is opaque — content the
+  image has at the mount point is hidden. Deps baked at the project path
+  are invisible at runtime (shadowed by the host dir); `/deps` is
+  outside the mount point, so it survives. The bridge is one symlink per
+  baked dep dir, same name, in the project root (`node_modules →
+  /deps/node_modules`, `.venv → /deps/.venv`) — created by the agent in
+  the fence (the project is writable), versioned in git like the rest of
+  the spec. The container resolves them through the project mount; on
+  the host they dangle (accepted: the host never executes the deps).
+  Symlinks are transparent to the toolchains: node's resolution follows
+  `node_modules`; the venv's shebangs are absolute paths to
+  `/deps/.venv`, which is where the venv lives at runtime too. A real
+  dep dir already in the project wins (the host dir is what the mount
+  exposes; the symlink is not created). One accepted failure mode: a
+  Containerfile that `COPY`s project files and `RUN`s an install at the
+  project path builds fine and is silently shadowed at runtime; the
+  runtime error (missing module) is clear, the fix is to move the
+  install to `/deps` and add the symlink, and detecting that
+  combination statically is the machinery this design avoids — it goes
+  through the designed loop. What this costs versus the retired
+  `@install` phase (deps installed into the project after the mount,
+  host-owned): the deps live in the image, not the project — the host
+  project stays clean (no `.gitignore` entry), a lockfile change
+  re-bakes through the podman build cache (a changed spec re-runs only
+  the layers after the change), and runtime installs (`npm install`
+  mid-session) land in the container's writable layer and die with it —
+  accepted: the environment is frozen, and a dep that only exists
+  because the agent installed it at runtime is exactly what belongs in
+  the Containerfile.
 - Lockfiles: installs run from the project's lockfiles, so the approved
   spec names exact versions. If the project has no lockfile, the agent
   resolves and writes one into the project first — the spec is persistent
@@ -354,28 +360,23 @@ Flow:
    no writes, no podman) — it runs inside the fence, because the
    provisioner installs to `/usr/local/bin` (a system path, visible ro in
    the fence; the only component that needs one, for exactly this reason).
-   It prints a summary (base image, step count, the `@install` lines).
-   The agent carries the summary into the elevation request's `reason`
-   (shown in the notification), so the human sees the lint context at the
-   gate without opening the file — the file remains the review.
+   Structural check only (FROM, continuations); silent on success. The
+   elevation `reason` carries the purpose, not a summary — the human
+   reads the file; the file is the review.
 3. The agent requests: `elevated-bash { command: "sandbox-provision
    .sandbox/Containerfile", reason: "node 22 + project deps for the build" }`.
    The notification shows the exact command and the reason; the human reads
    the Containerfile in the project (a host file — the human has the host)
    and approves or denies.
 4. `sandbox-provision` (host-side, as the user, rootless podman — no
-   sudo): re-runs the lint (log only — the human has already decided),
-   composes the build file (the `@install` lines removed — the file on
-   disk is never modified; nothing is injected), `podman build --net
-   slirp4netns` with the project as the
-   build context (podman's default — no detection, no exceptions;
-   `.containerignore` works if the agent wants to exclude `.git` and the
-   like), tags the image `agent-<hash>:<spechash>`, runs
-   the `@install` lines in a container from the image (project rw, home
-   dir rw, `--net slirp4netns`, the host user's uid), and
+   sudo): `podman build --net slirp4netns` of the file as-is (the file on
+   disk is never modified; nothing is injected or removed) with the
+   project as the build context (podman's default — no detection, no
+   exceptions; `.containerignore` works if the agent wants to exclude
+   `.git` and the like), tags the image `agent-<hash>:<spechash>`, and
    creates/recreates the container `agent-<hash>` (`--network=none`,
    project rw at the same path, home dir rw, keep-id). It prints the
-   image tag and the spechash.
+   image tag and the container name.
 
 Builder network: slirp4netns by default — outbound to registries only,
 which is the builder's job. The mode does not make outbound safe (a
@@ -405,8 +406,7 @@ approvable hours later, the build runs on approval. No special path.
 The old design's `fetch` (a reserved first word of `host-bash`, host-side
 pacman download + offline container install, the agent's only autonomous
 network path) is gone. Its function — getting packages into the agent's
-environment — is the Containerfile's `RUN` and `RUN @install` lines,
-behind approval. What disappears: the reserved-word routing in
+environment — is the Containerfile's `RUN` lines, behind approval. What disappears: the reserved-word routing in
 fence-runner, the fetch-runner binary, the project package-cache dir and
 its ro volume, and the host-repos-vs-container-repos skew (installs now
 happen inside the project's own container, from the repos that base image
@@ -586,20 +586,22 @@ does not touch it. The content:
   lives here: text, git, organization, running what the host already has.
   `sandbox` runs in the project's container (when provisioned): toolchains
   and builds, commands via `/bin/sh` (bash is a Containerfile line if
-  needed); no network at runtime; project deps (node_modules, .venv) live
-  in the project. `elevated-bash` is the host with full access,
+  needed); no network at runtime; project deps are baked at `/deps` and
+  linked into the project (the dep dirs are symlinks). `elevated-bash` is
+  the host with full access,
   human-approved: pass a one-line `reason`, set `sudo: true` only when the
   command actually needs root, and expect the call to block until the human
   decides.
 - **The sandbox flow**: need a toolchain or dependency the host doesn't
   have → write/update `.sandbox/Containerfile` (pick a base image;
-  toolchain lines via the base's package manager; project deps as
-  `RUN @install` lines from the project's lockfiles — write lockfiles into
-  the project if absent) → `sandbox-provision --check .sandbox/Containerfile`
-  (in the fence) → `elevated-bash { command: "sandbox-provision
-  .sandbox/Containerfile", reason: "<purpose> — <the --check summary: base,
-  step count, @install lines>" }` → expect the call to block until
-  the human reads the Containerfile and decides.
+  toolchain lines via the base's package manager; project deps baked at
+  `/deps` from the project's lockfiles — write lockfiles into the project
+  if absent) → link the baked dep dirs into the project (one symlink per
+  dep dir, same name, project root) → `sandbox-provision --check
+  .sandbox/Containerfile` (in the fence) → `elevated-bash { command:
+  "sandbox-provision .sandbox/Containerfile", reason: "<purpose>" }` →
+  expect the call to block until the human reads the Containerfile and
+  decides.
 - **The fence trailer**: what `[sandbox] …` means; writes outside the
   project → `elevated-bash`; a missing sandbox → the provisioning flow
   above.
@@ -728,13 +730,12 @@ fence for `--check`).
    provisioning-flow error (names `.sandbox/Containerfile` + the elevation
    call).
 4. **Provisioning round-trip**: the agent writes `.sandbox/Containerfile`;
-   `sandbox-provision --check` runs in the fence (summary);
+   `sandbox-provision --check` runs in the fence (silent on success);
    `elevated-bash { command: "sandbox-provision .sandbox/Containerfile",
    reason: … }` triggers a desktop notification showing the exact command +
    reason; approving builds the image (verify the tag
-   `agent-<hash>:<spechash>`), runs the `@install` lines (verify
-   node_modules/.venv in the project, owned by the host user), creates the
-   container, and `sandbox` works.
+   `agent-<hash>:<spechash>`), creates the container, and `sandbox` works
+   (verify baked `/deps` content is visible in the container).
 5. **Provisioning, denied**: denying returns the denial + reason to the
    agent; no image is built; no container.
 6. **Frozen environment**: inside the sandbox, `npm install` / `pip install`
@@ -779,12 +780,12 @@ fence for `--check`).
   project dir orphans the container + images (new hash). A `gc` reconciling
   `agent-<hash>` images/containers against existing project paths and the
   current `.sandbox/Containerfile` hash; not v1.
-- **Notification enrichment for provisioning (v2)**: the summary already
-  reaches the gate via the `reason` field (the agent composes it from the
-  `--check` output). v2 option: the waiter special-casing the
-  `sandbox-provision` first word to attach the `--check` summary itself —
-  automatic, not reliant on the agent composing it. The file remains the
-  review; this is a focus aid.
+- **Notification enrichment for provisioning (v2)**: the `reason` field
+  carries the purpose; the Containerfile is the review. If the
+  notification alone proves insufficient at the gate, the waiter could
+  special-case the `sandbox-provision` first word to attach minimal facts
+  (base image, step count) — automatic, not reliant on the agent
+  composing them.
 - **askpass mechanism**: D-Bus Secret Service vs a notification with a reply
   path vs kdialog. v1 picks one; askpass itself is v1 (the `sudo` flag needs
   it).

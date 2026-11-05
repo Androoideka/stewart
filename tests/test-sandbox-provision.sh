@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 #
 # Test matrix for bin/sandbox-provision. No podman, no network: the podman
-# calls are exercised through a mock that records its arguments (and saves
-# the composed build file). Pure-text behavior (--check, compose, hashes)
-# is tested directly.
+# calls are exercised through a mock that records its arguments. Structural
+# behavior (--check) is tested directly.
 #
 # Usage: bash tests/test-sandbox-provision.sh
 
@@ -33,15 +32,7 @@ case "$cmd" in
     if [[ "$sub" == "exists" ]]; then exit "${MOCK_CONTAINER_EXISTS_RC:-1}"; fi
     exit 0 ;;
   build)
-    # save the composed file (it lives in a temp dir that dies with the run)
-    prev=""
-    for a in "$@"; do
-      if [[ "$prev" == "-f" ]]; then cp "$a" "${MOCK_COMPOSED:?}"; fi
-      prev="$a"
-    done
     exit "${MOCK_BUILD_RC:-0}" ;;
-  run)
-    exit "${MOCK_RUN_RC:-0}" ;;
   *)
     exit 0 ;;
 esac
@@ -58,8 +49,7 @@ hasl() { grep -qF -- "$2" "$1"; }
 run_prov() {
   : > "$LOG"
   RC=0
-  OUT="$(PATH="$MOCKDIR:$PATH" MOCK_LOG="$LOG" MOCK_COMPOSED="$WORK/composed" \
-    bash "$PROV" "$@" 2>"$WORK/err")" || RC=$?
+  OUT="$(PATH="$MOCKDIR:$PATH" MOCK_LOG="$LOG" bash "$PROV" "$@" 2>"$WORK/err")" || RC=$?
   ERR="$(cat "$WORK/err")"
 }
 
@@ -70,23 +60,20 @@ cat > "$P/.sandbox/Containerfile" <<'CF'
 # toolchain: node + python
 FROM node:22
 RUN apt-get update && apt-get install -y --no-install-recommends python3
-RUN curl -fsSL https://sh.rustup.rs | sh
-RUN @install npm ci
-RUN @install python3 -m venv .venv && \
-    .venv/bin/pip install -r requirements.txt
+# project deps, baked at /deps (the project's dep dirs are symlinks to them)
+COPY package-lock.json /deps/
+RUN cd /deps && npm ci
+RUN python3 -m venv /deps/.venv && \
+    /deps/.venv/bin/pip install -r requirements.txt
 CF
 echo '{}' > "$P/package-lock.json"
 P_REAL="$(realpath "$P")"
 HASH="$(printf '%s' "$P_REAL" | sha256sum | cut -c1-12)"
 
-echo "== --check: summary"
+echo "== --check: silent on success"
 run_prov --check "$P/.sandbox/Containerfile"
 [[ $RC -eq 0 ]] && ok "exit 0" || { bad "exit 0 (got $RC: $ERR)"; }
-has "$OUT" "base: node:22 (line 2)"        && ok "base line"    || bad "base line: $OUT"
-has "$OUT" "steps: 2 toolchain, 2 @install" && ok "step count"   || bad "step count: $OUT"
-has "$OUT" "@install (line 5): npm ci"      && ok "@install 1"   || bad "@install 1: $OUT"
-has "$OUT" "@install (line 6): python3 -m venv .venv && .venv/bin/pip install -r requirements.txt" \
-                                                  && ok "@install 2 (continuation joined)" || bad "@install 2: $OUT"
+[[ -z "$OUT" ]] && ok "silent on success" || bad "stdout not empty: $OUT"
 [[ ! -s "$LOG" ]] && ok "--check makes no podman calls" || bad "--check made podman calls: $(cat "$LOG")"
 
 echo "== --check: structural errors"
@@ -110,10 +97,11 @@ run_prov --check "$P/.sandbox/Containerfile"
 [[ $RC -eq 2 ]] && has "$ERR" "dangling" && ok "dangling continuation -> exit 2" || bad "dangling (rc=$RC: $ERR)"
 mv "$P/.sandbox/Containerfile.real" "$P/.sandbox/Containerfile"
 
-echo "== full: build + @install + container"
+echo "== full: build + container (no install phase)"
 run_prov "$P/.sandbox/Containerfile"
 [[ $RC -eq 0 ]] && ok "exit 0" || { bad "exit 0 (rc=$RC: $ERR)"; }
 hasl "$LOG" "build --net slirp4netns -f" && ok "build with slirp" || bad "build line: $(cat "$LOG")"
+hasl "$LOG" "-f $P_REAL/.sandbox/Containerfile" && ok "build file is the agent's file, as-is" || bad "build -f: $(cat "$LOG")"
 hasl "$LOG" "-t agent-$HASH:" && ok "image tag" || bad "image tag: $(cat "$LOG")"
 hasl "$LOG" "$P_REAL" && ok "build context is the project" || bad "context: $(cat "$LOG")"
 has "$OUT" "image: agent-$HASH:" && ok "prints image tag" || bad "stdout: $OUT"
@@ -121,34 +109,8 @@ has "$OUT" "container: agent-$HASH" && ok "prints container" || bad "stdout: $OU
 TAG="$(grep -oE 'agent-[0-9a-f]{12}:[0-9a-f]{12}' <<< "$OUT" | head -1)"
 [[ -n "$TAG" ]] && ok "tag format" || bad "tag format: $OUT"
 
-C="$WORK/composed"
-[[ -f "$C" ]] && ok "composed file saved" || bad "composed file missing"
-if [[ -f "$C" ]]; then
-  EXPECTED="$WORK/composed.expected"
-  cat > "$EXPECTED" <<'COMPOSED'
-FROM node:22
-RUN apt-get update && apt-get install -y --no-install-recommends python3
-RUN curl -fsSL https://sh.rustup.rs | sh
-COMPOSED
-  if [[ "$(cat "$C")" == "$(cat "$EXPECTED")" ]]; then
-    ok "composed file = agent lines minus @install (nothing injected)"
-  else
-    bad "composed file content"
-    cat "$C"
-  fi
-fi
-
-# @install invocations
-n_run=$(grep -c '^run --rm' "$LOG")
-[[ "$n_run" -eq 2 ]] && ok "two @install runs" || bad "run count: $n_run"
-hasl "$LOG" "--network=slirp4netns" && ok "install net slirp" || bad "install net"
-hasl "$LOG" "--entrypoint /bin/sh" && ok "install entrypoint" || bad "install entrypoint"
-hasl "$LOG" "--user $(id -u)" && ok "install as host uid" || bad "install uid"
-hasl "$LOG" "-v $P_REAL:$P_REAL:rw" && ok "install project rw" || bad "install mount"
-grep '^run --rm' "$LOG" | head -1 | grep -qF -- "-c npm ci" \
-  && ok "first @install cmd" || bad "first cmd: $(grep '^run --rm' "$LOG" | head -1)"
-grep '^run --rm' "$LOG" | tail -1 | grep -qF -- "-c python3 -m venv .venv && .venv/bin/pip install -r requirements.txt" \
-  && ok "second @install cmd (joined)" || bad "second cmd: $(grep '^run --rm' "$LOG" | tail -1)"
+n_run=$(grep -c '^run' "$LOG" || true)
+[[ "$n_run" -eq 0 ]] && ok "no install phase (no podman run)" || bad "run calls: $(grep '^run' "$LOG")"
 
 # container creation
 hasl "$LOG" "create --name agent-$HASH" && ok "container create" || bad "create: $(cat "$LOG")"
@@ -166,13 +128,13 @@ hasl "$LOG" "create --name agent-$HASH" && ok "container still created" || bad "
 has "$ERR" "skipping build" && ok "skip logged" || bad "skip log: $ERR"
 unset MOCK_IMAGE_EXISTS_RC
 
-echo "== full: @install failure"
-export MOCK_RUN_RC=1
+echo "== full: build failure"
+export MOCK_BUILD_RC=1
 run_prov "$P/.sandbox/Containerfile"
 [[ $RC -eq 1 ]] && ok "exit 1" || bad "exit (rc=$RC)"
-has "$ERR" "@install failed at line 5" && ok "names the failing line" || bad "error: $ERR"
+has "$ERR" "build failed" && ok "names the failure" || bad "error: $ERR"
 ! grep -q '^create' "$LOG" && ok "container not recreated" || bad "create called: $(cat "$LOG")"
-unset MOCK_RUN_RC
+unset MOCK_BUILD_RC
 
 echo "== spechash: stable, and lockfile-sensitive"
 run_prov "$P/.sandbox/Containerfile"
@@ -185,7 +147,7 @@ run_prov "$P/.sandbox/Containerfile"
 T3="$(grep -oE '\-t agent-[0-9a-f]{12}:[0-9a-f]{12}' "$LOG" | head -1)"
 [[ "$T3" != "$T1" ]] && ok "lockfile change -> new tag" || bad "tag unchanged: $T3"
 
-echo "== multi-stage: passes through untouched"
+echo "== multi-stage: passes the structural check"
 P2="$WORK/proj2"
 mkdir -p "$P2/.sandbox"
 cat > "$P2/.sandbox/Containerfile" <<'CF'
@@ -195,16 +157,7 @@ FROM final-image
 RUN echo final
 CF
 run_prov --check "$P2/.sandbox/Containerfile"
-has "$OUT" "base: final-image (final stage of 2)" && ok "final-stage base" || bad "base: $OUT"
-has "$OUT" "steps: 2 toolchain, 0 @install" && ok "stage step count" || bad "steps: $OUT"
-run_prov "$P2/.sandbox/Containerfile"
-if [[ -f "$WORK/composed" ]]; then
-  l_build=$(grep -n '^RUN echo build$' "$WORK/composed" | cut -d: -f1)
-  l_mid=$(grep -n '^FROM final-image$' "$WORK/composed" | cut -d: -f1)
-  l_final=$(grep -n '^RUN echo final$' "$WORK/composed" | cut -d: -f1)
-  [[ "$l_build" -lt "$l_mid" && "$l_mid" -lt "$l_final" ]] \
-    && ok "both stages preserved in order" || bad "order: build=$l_build mid=$l_mid final=$l_final"
-fi
+[[ $RC -eq 0 && -z "$OUT" ]] && ok "multi-stage --check passes" || bad "multi-stage (rc=$RC: $ERR)"
 
 echo
 echo "pass: $PASS  fail: $FAIL"

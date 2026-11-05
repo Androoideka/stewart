@@ -25,23 +25,21 @@ through the provisioning flow:
 
 1. The agent writes `.sandbox/Containerfile` in the project: `FROM`
    whatever base fits the work (line 1 of the review), toolchains as `RUN`
-   lines via the base's package manager, project deps as `RUN @install`
-   lines that install from the project's lockfiles.
-2. The agent lints it in the fence: `sandbox-provision --check
-   .sandbox/Containerfile` — pure text processing (no network, no podman,
-   no writes); prints the summary (base, step count, the @install lines).
+   lines via the base's package manager, project deps baked at `/deps`
+   from the project's lockfiles.
+2. The agent links the baked dep dirs into the project (one symlink per
+   dep dir, same name, project root — `ln -s /deps/node_modules
+   node_modules`) and lints the file in the fence: `sandbox-provision
+   --check .sandbox/Containerfile` — pure text processing (no network, no
+   podman, no writes); silent on success.
 3. The agent requests elevation: `elevated-bash { command: "sandbox-provision
    .sandbox/Containerfile", reason: "…" }`. You read the Containerfile and
    decide — desktop notification or the `elevated` CLI.
 4. On approval, `sandbox-provision` (host-side, rootless podman, no sudo):
-   - **builds the image** — your Containerfile with the `@install` lines
-     removed (the file on disk is never modified; nothing is injected — the
-     image is exactly what the file says), `--net slirp4netns`, the project
-     as build context (`.containerignore` works), tagged
+   - **builds the image** — your Containerfile as-is (the file on disk is
+     never modified; nothing is injected or removed), `--net slirp4netns`,
+     the project as build context (`.containerignore` works), tagged
      `agent-<hash>:<spechash>`;
-   - **runs the `@install` lines** in a throwaway networked container
-     (project rw, the host user's uid) — this is where node_modules/.venv
-     land, in the project, host-owned;
    - **creates the runtime container** `agent-<hash>` (`--network=none`,
      project rw at its real path, keep-id).
 
@@ -115,8 +113,8 @@ bin/agent-ensure          one-shot project guard (session start: git work tree,
                           rclone refuse, file-count cap)
 bin/agent-shell           the bash tool's shellPath — the bwrap fence
 bin/sandbox-runner        the sandbox tool's runner (podman exec; recovery)
-bin/sandbox-provision     Containerfile lint (--check) + approved build +
-                          @install + container creation
+bin/sandbox-provision     Containerfile structural check (--check) +
+                          approved build + container creation
 extension/index.ts        the pi extension: sandbox + elevated-bash
 systemd/                  the gate's unit file
 dbus/                     the system-bus policy (only the human user resolves)
@@ -247,8 +245,8 @@ inactive — the agent reaches the host only through the three tools above.
   not provisioned (or the image was deleted). Follow the flow: write
   `.sandbox/Containerfile`, `--check`, request elevation.
 - **`npm install` / `pip install` fail inside the sandbox** — by design
-  (no network, frozen environment). Add a `RUN @install` line to the
-  Containerfile and re-provision.
+  (no network, frozen environment). Bake the dep into `/deps` in the
+  Containerfile (and link it into the project) and re-provision.
 - **`elevated-bash` returns rc 4** — the gate service is down (check
   `systemctl status elevation-gate`); the request was not executed.
 - **fence mounts look wrong** — `AGENT_SANDBOX_DEBUG_LOG=/tmp/fence.log`

@@ -39,8 +39,6 @@ CONTAINER="agent-$HASH"
 # source of truth is the Containerfile + lockfiles.
 HOME_DIR="${AGENT_SANDBOX_HOME_ROOT:-$HOME/.cache/agent-sandbox}/$HASH/home"
 
-command -v podman >/dev/null 2>&1 || die "podman not found on the host"
-
 # --- the container (recover from the image if missing) -------------------------
 if ! podman container exists "$CONTAINER" 2>/dev/null; then
   # No container: find the newest image for this project. Re-provisioning
@@ -63,7 +61,8 @@ if ! podman container exists "$CONTAINER" 2>/dev/null; then
 sandbox: no container or image for this project — the sandbox is not provisioned.
 Provision it:
   1. write .sandbox/Containerfile in the project (base image; toolchain RUN lines;
-     project deps as RUN @install lines from the project's lockfiles)
+     project deps baked at /deps from the project's lockfiles) and link the baked
+     dep dirs into the project (ln -s /deps/node_modules node_modules, …)
   2. lint it: sandbox-provision --check .sandbox/Containerfile
   3. request elevation: elevated-bash { command: "sandbox-provision .sandbox/Containerfile", reason: "…" }
 FLOW

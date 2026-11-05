@@ -4,22 +4,18 @@
 #
 # Usage:
 #   sandbox-provision --check <project>/.sandbox/Containerfile
-#       Lint only. Pure text processing: no network, no writes, no podman —
-#       it runs inside the fence. Prints a summary (base image, step count,
-#       the @install lines). Structural errors (no FROM, empty @install,
-#       dangling continuation) exit non-zero.
+#       Structural check only. Pure text processing: no network, no writes,
+#       no podman — it runs inside the fence. Silent on success; structural
+#       errors (no FROM, FROM without an image, dangling continuation)
+#       exit 2.
 #
 #   sandbox-provision <project>/.sandbox/Containerfile
 #       Full provision (host-side, as the user, rootless podman — no sudo):
-#       compose the build file (the @install lines removed — the file on
-#       disk is never modified; nothing is injected, the image is exactly
-#       what the Containerfile says), podman build --net slirp4netns with
-#       the project as the build context (.containerignore works), tag the
-#       image agent-<hash>:<spechash>, run the @install lines in a
-#       throwaway container (project rw, home rw, slirp, the host user's
-#       uid), then create/recreate the container agent-<hash>
-#       (--network=none, project rw at the same path, home rw, keep-id).
-#       Prints the image tag.
+#       podman build --net slirp4netns with the project as the build
+#       context (the file is built as-is — nothing is injected or removed),
+#       tag the image agent-<hash>:<spechash>, then create/recreate the
+#       container agent-<hash> (--network=none, project rw at the same
+#       path, home rw, keep-id). Prints the image tag and the container.
 #
 # The Containerfile must live in <project>/.sandbox/ — the project is
 # derived from its location.
@@ -30,15 +26,16 @@
 #   image     = agent-<hash>:<spechash>
 #   container = agent-<hash>
 #
-# Exit: 0 success; 2 usage/structural error; 1 build or install-phase
-# failure (the existing container is left untouched).
+# Exit: 0 success; 2 usage/structural error; 1 build failure (the existing
+# container is left untouched).
 
 set -euo pipefail
 
 die() { echo "sandbox-provision: $*" >&2; exit 2; }
 log() { echo "sandbox-provision: $*" >&2; }
 
-# The standard lockfiles (fixed list, fixed order — part of the spechash).
+# The standard lockfiles (fixed list, fixed order — part of the spechash:
+# the baked deps are derived from them, so a lockfile change is a spec change).
 LOCKFILES=(package-lock.json requirements.txt uv.lock Cargo.lock go.sum)
 
 trim() {
@@ -66,7 +63,7 @@ CF_DIR="$(dirname -- "$CF")"
   die "Containerfile must live in <project>/.sandbox/ (got: $CF)"
 PROJECT="$(realpath -- "$(dirname -- "$CF_DIR")")"
 
-# --- parse: physical lines -> logical lines (backslash continuations) -----------
+# --- structural check: physical lines -> logical lines (backslash continuations)
 mapfile -t RAW < "$CF"
 LOGICAL=()
 LSTART=()
@@ -93,102 +90,27 @@ while (( i < n )); do
   i=$((i + 1))
 done
 
-# --- classify --------------------------------------------------------------------
-STAGES=0
-BASE=""
-LAST_FROM=-1
-TOOLCHAIN=0
-INSTALL_IDX=()
-INSTALL_CMD=()
-IS_INSTALL=()
-
+HAS_FROM=0
 for idx in "${!LOGICAL[@]}"; do
   l="${LOGICAL[$idx]}"
   line_no="${LSTART[$idx]}"
-  IS_INSTALL+=(0)
-  instr="${l%% *}"
-  instr_uc="$(tr '[:lower:]' '[:upper:]' <<< "$instr")"
-  case "$instr_uc" in
-    FROM)
-      if [[ "$l" != *" "* ]]; then
-        die "FROM without an image at line $line_no"
-      fi
-      STAGES=$((STAGES + 1))
-      LAST_FROM=$idx
-      # base image: first non-flag token after FROM
-      rest="${l#* }"
-      read -r -a toks <<< "$rest"
-      for tok in "${toks[@]}"; do
-        if [[ "$tok" != --* ]]; then
-          BASE="$tok"
-          break
-        fi
-      done
-      ;;
-    RUN)
-      rest="$(trim "${l#* }")"
-      if [[ "$rest" == @install* ]]; then
-        cmd="$(trim "${rest#@install}")"
-        [[ -n "$cmd" ]] || die "empty @install at line $line_no"
-        INSTALL_IDX+=("$idx")
-        INSTALL_CMD+=("$cmd")
-        IS_INSTALL[$idx]=1
-      else
-        TOOLCHAIN=$((TOOLCHAIN + 1))
-      fi
-      ;;
-    ADD)
-      rest="$(trim "${l#* }")"
-      first="${rest%% *}"
-      if [[ "$first" == http://* || "$first" == https://* ]]; then
-        FLAGS+=("line $line_no: ADD fetches from the network ($first)")
-      fi
-      ;;
-  esac
+  instr_uc="$(tr '[:lower:]' '[:upper:]' <<< "${l%% *}")"
+  if [[ "$instr_uc" == "FROM" ]]; then
+    HAS_FROM=1
+    [[ "$l" == *" "* ]] || die "FROM without an image at line $line_no"
+  fi
 done
-
-# --- lint summary -------------------------------------------------------------------
-print_summary() {
-  if (( STAGES == 0 )); then
-    die "no FROM line — every Containerfile needs a base image"
-  fi
-  local note=""
-  if (( STAGES > 1 )); then
-    note=" (final stage of $STAGES)"
-  fi
-  echo "base: $BASE$note (line ${LSTART[$LAST_FROM]})"
-  echo "steps: $TOOLCHAIN toolchain, ${#INSTALL_CMD[@]} @install"
-  local k
-  for k in "${!INSTALL_CMD[@]}"; do
-    echo "@install (line ${LSTART[${INSTALL_IDX[$k]}]}): ${INSTALL_CMD[$k]}"
-  done
-}
+if (( HAS_FROM == 0 )); then
+  die "no FROM line — every Containerfile needs a base image"
+fi
 
 if [[ "$MODE" == check ]]; then
-  print_summary
   exit 0
 fi
 
 # --- full provision -------------------------------------------------------------------
-# Re-run the lint to the log (the human has already decided).
-print_summary >&2
-
-command -v podman >/dev/null 2>&1 || \
-  die "podman not found — sandbox-provision runs host-side, not in the fence"
-
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-
-# Compose: the logical lines minus @install, re-emitted as single logical
-# lines. Nothing is injected — the image is exactly what the Containerfile
-# says. The composed file is build-context only, never shown to the reviewer.
-COMPOSED="$TMP/Containerfile"
-: > "$COMPOSED"
-for idx in "${!LOGICAL[@]}"; do
-  if (( IS_INSTALL[$idx] == 0 )); then
-    printf '%s\n' "${LOGICAL[$idx]}" >> "$COMPOSED"
-  fi
-done
 
 # Naming (in sync with sandbox-runner).
 HASH="$(printf '%s' "$PROJECT" | sha256sum | cut -c1-12)"
@@ -205,42 +127,16 @@ IMAGE="agent-$HASH:$SPECHASH"
 # Per-project home dir (in sync with sandbox-runner): disposable tool cache.
 HOME_DIR="${AGENT_SANDBOX_HOME_ROOT:-$HOME/.cache/agent-sandbox}/$HASH/home"
 
-# Build (skipped when the same spec was already built).
+# Build (skipped when the same spec was already built). The file is built
+# as-is — nothing is injected or removed.
 if podman image exists "$IMAGE" 2>/dev/null; then
   log "image $IMAGE exists — skipping build (same spec)"
 else
   log "building $IMAGE (context: $PROJECT, net: slirp4netns)"
-  if ! podman build --net slirp4netns -f "$COMPOSED" -t "$IMAGE" "$PROJECT"; then
+  if ! podman build --net slirp4netns -f "$CF" -t "$IMAGE" "$PROJECT"; then
     log "build failed — read the podman output above, fix the Containerfile, and re-provision"
     exit 1
   fi
-fi
-
-# @install phase: project deps into the project, as the host uid, with network.
-# --entrypoint /bin/sh: the image's ENTRYPOINT (if the agent set one) must
-# not wrap the install command; sh is the universal shell, so this override
-# works on any base.
-if (( ${#INSTALL_CMD[@]} > 0 )); then
-  mkdir -p "$HOME_DIR"
-  for k in "${!INSTALL_CMD[@]}"; do
-    cmd="${INSTALL_CMD[$k]}"
-    line_no="${LSTART[${INSTALL_IDX[$k]}]}"
-    log "@install (line $line_no): $cmd"
-    if ! podman run --rm \
-        --userns=keep-id \
-        --network=slirp4netns \
-        --entrypoint /bin/sh \
-        --user "$(id -u)" \
-        -v "$PROJECT:$PROJECT:rw" \
-        -v "$HOME_DIR:/home/agent:rw" \
-        -e HOME=/home/agent \
-        -w "$PROJECT" \
-        "$IMAGE" \
-        -c "$cmd"; then
-      log "@install failed at line $line_no: $cmd — the container was not recreated; fix the Containerfile and re-provision"
-      exit 1
-    fi
-  done
 fi
 
 # The runtime container (in sync with sandbox-runner's recovery).

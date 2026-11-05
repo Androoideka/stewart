@@ -84,13 +84,15 @@ fence() {
 }
 
 # write_containerfile <project> — the minimal verify Containerfile (alpine:
-# small pull; everything runs under /bin/sh, so no bash is needed).
+# small pull; everything runs under /bin/sh, so no bash is needed). Bakes a
+# marker at /deps: the invariant under test is that baked content is visible
+# in the runtime container.
 write_containerfile() {
   local proj="$1"
   mkdir -p "$proj/.sandbox"
   cat > "$proj/.sandbox/Containerfile" <<'CF'
 FROM alpine
-RUN @install touch .sandbox/install-marker
+RUN mkdir -p /deps && touch /deps/verify-dep
 CF
 }
 
@@ -244,8 +246,8 @@ check_provisioning() {
   # Lint in the fence (the designed pre-elevation step).
   local out rc
   out="$(fence "$proj" 'sandbox-provision --check .sandbox/Containerfile' 2>&1)"; rc=$?
-  if [[ $rc -eq 0 && "$out" == *"base: alpine"* && "$out" == *"@install"* ]]; then
-    ok "--check runs in the fence (summary printed)"
+  if [[ $rc -eq 0 && -z "$out" ]]; then
+    ok "--check runs in the fence (silent on success)"
   else
     bad "--check in the fence (rc=$rc)"
     note "$(head -n 6 <<<"$out")"
@@ -295,15 +297,10 @@ check_provisioning() {
     && ok "sandbox files owned by the host user (keep-id)" \
     || bad "keep-id uid='${marker_uid:-none}' (want $(id -u))"
 
-  if [[ -f "$proj/.sandbox/install-marker" ]]; then
-    local inst_uid
-    inst_uid="$(stat -c %u "$proj/.sandbox/install-marker")"
-    [[ "$inst_uid" == "$(id -u)" ]] \
-      && ok "@install phase ran (marker in the project, host-owned)" \
-      || bad "@install marker uid=$inst_uid (want $(id -u))"
-  else
-    bad "@install marker missing"
-  fi
+  out="$("$SANDBOX_RUNNER" "$proj" -- 'ls /deps/verify-dep' 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$out" == *"/deps/verify-dep"* ]] \
+    && ok "baked /deps content visible in the runtime container" \
+    || bad "/deps visibility (rc=$rc)"
 
   # --- deny path --------------------------------------------------------------------
   local proj2="$WORK_DIR/proj-deny"

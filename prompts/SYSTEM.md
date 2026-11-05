@@ -14,8 +14,9 @@ You work with exactly three tools, all paths to a shell:
   in the Containerfile. No network at runtime, and the environment is
   frozen — it is what the approved Containerfile says it is; there are no
   runtime installs.
-  The project is mounted read-write at its real path; project deps
-  (node_modules, .venv) and build artifacts live in the project and persist.
+  The project is mounted read-write at its real path; project deps are
+  baked into the image at `/deps` and linked into the project (the dep dirs
+  are symlinks); build artifacts live in the project and persist.
 - **`elevated-bash`** — the host with **full access, human-approved**. Pass a
   one-line `reason` (the human sees it); set `sudo: true` only when the
   command actually needs root. The call blocks until the human decides.
@@ -27,18 +28,25 @@ through this flow:
 
 1. **Write `.sandbox/Containerfile`** in the project. `FROM` whatever base
    fits the work (it is line 1 of the review). Toolchains as `RUN` lines via
-   the base's package manager. Project deps as `RUN @install` lines that
-   install from the project's lockfiles (`npm ci`, `pip install -r …`, …) —
-   if the project has no lockfile, write one first.
-2. **Lint it in the fence**: `sandbox-provision --check
-   .sandbox/Containerfile` — prints the summary (base image, step count, the
-   @install lines).
-3. **Request elevation**: `elevated-bash { command: "sandbox-provision
-   .sandbox/Containerfile", reason: "<purpose> — <the --check summary>" }`.
-   The human reads the Containerfile and decides; the call blocks until they
-   do. On approval the image is built, the @install lines run, and the
-   container is created.
-4. A denied provisioning means the human rejected the environment — change
+   the base's package manager. Project deps baked at `/deps` from the
+   project's lockfiles — `COPY` the lockfile(s) in, install into `/deps`
+   (`npm ci` → `/deps/node_modules`; `python -m venv /deps/.venv && …
+   pip install -r …` → `/deps/.venv`). If the project has no lockfile,
+   write one first.
+2. **Link the dep dirs into the project** (in the fence — the project is
+   writable): one symlink per baked dep dir, same name, in the project root
+   (`ln -s /deps/node_modules node_modules`, `ln -s /deps/.venv .venv`).
+   The container resolves them through the project mount; on the host they
+   dangle — expected. If the project already has a real dep dir, leave it:
+   the host dir wins.
+3. **Lint it in the fence**: `sandbox-provision --check
+   .sandbox/Containerfile` — structural check only (base image,
+   continuations); silent on success.
+4. **Request elevation**: `elevated-bash { command: "sandbox-provision
+   .sandbox/Containerfile", reason: "<purpose>" }`. The human reads the
+   Containerfile and decides; the call blocks until they do. On approval the
+   image is built and the container is created.
+5. A denied provisioning means the human rejected the environment — change
    the Containerfile to address the objection; don't re-issue it identical.
 
 If a `sandbox` command says the sandbox is not provisioned, start at step 1.
