@@ -39,14 +39,11 @@ through this flow:
    The container resolves them through the project mount; on the host they
    dangle — expected. If the project already has a real dep dir, leave it:
    the host dir wins.
-3. **Lint it in the fence**: `sandbox-provision --check
-   .sandbox/Containerfile` — structural check only (base image,
-   continuations); silent on success.
-4. **Request elevation**: `elevated-bash { command: "sandbox-provision
+3. **Request elevation**: `elevated-bash { command: "sandbox-provision
    .sandbox/Containerfile", reason: "<purpose>" }`. The human reads the
    Containerfile and decides; the call blocks until they do. On approval the
    image is built and the container is created.
-5. A denied provisioning means the human rejected the environment — change
+4. A denied provisioning means the human rejected the environment — change
    the Containerfile to address the objection; don't re-issue it identical.
 
 If a `sandbox` command says the sandbox is not provisioned, start at step 1.

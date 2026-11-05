@@ -29,9 +29,7 @@ through the provisioning flow:
    from the project's lockfiles.
 2. The agent links the baked dep dirs into the project (one symlink per
    dep dir, same name, project root — `ln -s /deps/node_modules
-   node_modules`) and lints the file in the fence: `sandbox-provision
-   --check .sandbox/Containerfile` — pure text processing (no network, no
-   podman, no writes); silent on success.
+   node_modules`).
 3. The agent requests elevation: `elevated-bash { command: "sandbox-provision
    .sandbox/Containerfile", reason: "…" }`. You read the Containerfile and
    decide — desktop notification or the `elevated` CLI.
@@ -72,8 +70,7 @@ cd agent-sandbox
 
 `install.sh` needs nothing compiled. It does, in order: prerequisites →
 rootless `registries.conf` (if absent) → scripts (`agent-ensure`,
-`agent-shell`, `sandbox-runner` → `~/.local/bin`;
-`sandbox-provision` → `/usr/local/bin`, so the fence sees it for `--check`)
+`agent-shell`, `sandbox-runner`, `sandbox-provision` → `~/.local/bin`)
 + the extension → the gate (latest-release binaries + system user + systemd
 unit + D-Bus policy) → pi-bolt (the **latest release**, see Trust steps) →
 the three settings keys (surgical merge into the **agent directory** — your
@@ -113,8 +110,7 @@ bin/agent-ensure          one-shot project guard (session start: git work tree,
                           rclone refuse, file-count cap)
 bin/agent-shell           the bash tool's shellPath — the bwrap fence
 bin/sandbox-runner        the sandbox tool's runner (podman exec; recovery)
-bin/sandbox-provision     Containerfile structural check (--check) +
-                          approved build + container creation
+bin/sandbox-provision     approved build + container creation (host-side)
 extension/index.ts        the pi extension: sandbox + elevated-bash
 systemd/                  the gate's unit file
 dbus/                     the system-bus policy (only the human user resolves)
@@ -125,8 +121,8 @@ install.sh / uninstall.sh / verify.sh
 ```
 
 Installed to: `~/.local/bin/` (scripts + `pi-sandbox` + waiter/askpass/elevated
-+ the `pi-bolt` link), `/usr/local/bin/` (`sandbox-provision` +
-`elevation-gate`), `~/.local/share/agent-sandbox/` (extension),
++ the `pi-bolt` link), `/usr/local/bin/` (`elevation-gate`),
+`~/.local/share/agent-sandbox/` (extension),
 `~/.pi/agent/` (your main agent dir — install.sh adds the three contract
 keys to its settings.json), `~/.cache/agent-sandbox/<hash>/home/`
 (per-project container home: tool caches, disposable), `~/.pi-bolt/`
@@ -232,7 +228,7 @@ inactive — the agent reaches the host only through the three tools above.
 | `AGENT_SANDBOX_RUNNER` | `~/.local/bin/sandbox-runner` | the extension's sandbox runner |
 | `AGENT_SANDBOX_WAITER` | `~/.local/bin/elevation-waiter` | the extension's gate waiter |
 | `AGENT_SANDBOX_AGENT_SHELL` | `~/.local/bin/agent-shell` | (verify.sh) the shellPath (the fence) |
-| `AGENT_SANDBOX_PROVISION` | `/usr/local/bin/sandbox-provision` | (verify.sh) the provisioner |
+| `AGENT_SANDBOX_PROVISION` | `~/.local/bin/sandbox-provision` | (verify.sh) the provisioner |
 | `AGENT_SANDBOX_DEBUG_LOG` | unset | agent-shell appends its full bwrap argv here |
 | `AGENT_SANDBOX_GATE_REPO` | unset | the gate's GitHub repo (the Rust repo, once it exists); install.sh takes its latest release |
 
@@ -243,7 +239,7 @@ inactive — the agent reaches the host only through the three tools above.
   that segment via `elevated-bash` with a reason.
 - **`sandbox: no container or image for this project`** — the sandbox is
   not provisioned (or the image was deleted). Follow the flow: write
-  `.sandbox/Containerfile`, `--check`, request elevation.
+  `.sandbox/Containerfile`, request elevation.
 - **`npm install` / `pip install` fail inside the sandbox** — by design
   (no network, frozen environment). Bake the dep into `/deps` in the
   Containerfile (and link it into the project) and re-provision.

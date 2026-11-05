@@ -3,7 +3,7 @@
 # uninstall.sh — removes what install.sh installed.
 #
 # Removes: the gate (unit, D-Bus policy, binaries), the five bin scripts,
-# /usr/local/bin/sandbox-provision, the waiter/askpass/elevated binaries,
+# the waiter/askpass/elevated binaries,
 # the assets dir, the cache root, the named containers agent-*, and the
 # three settings keys — but only when they match the sandbox values (a
 # user-changed value is left alone).
@@ -36,12 +36,11 @@ if [[ -f /etc/systemd/system/elevation-gate.service ]]; then
 fi
 
 # --- scripts + binaries ---------------------------------------------------------------------
-for f in agent-ensure agent-shell sandbox-runner pi-sandbox \
+for f in agent-ensure agent-shell sandbox-runner sandbox-provision pi-sandbox \
          elevation-waiter elevated-askpass elevated; do
   rm -f "$BIN_DIR/$f"
 done
-sudo rm -f /usr/local/bin/sandbox-provision
-log "removed scripts and gate user binaries from $BIN_DIR; sandbox-provision from /usr/local/bin"
+log "removed scripts and gate user binaries from $BIN_DIR"
 
 # --- pi-bolt (upstream layout: ~/.pi-bolt + the pi-bolt link) --------------------------------
 rm -f "$BIN_DIR/pi-bolt"

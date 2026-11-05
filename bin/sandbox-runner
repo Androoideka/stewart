@@ -63,8 +63,7 @@ Provision it:
   1. write .sandbox/Containerfile in the project (base image; toolchain RUN lines;
      project deps baked at /deps from the project's lockfiles) and link the baked
      dep dirs into the project (ln -s /deps/node_modules node_modules, …)
-  2. lint it: sandbox-provision --check .sandbox/Containerfile
-  3. request elevation: elevated-bash { command: "sandbox-provision .sandbox/Containerfile", reason: "…" }
+  2. request elevation: elevated-bash { command: "sandbox-provision .sandbox/Containerfile", reason: "…" }
 FLOW
     exit 1
   fi

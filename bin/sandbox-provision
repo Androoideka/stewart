@@ -3,14 +3,8 @@
 # sandbox-provision — provisions the project's sandbox (see DESIGN.md).
 #
 # Usage:
-#   sandbox-provision --check <project>/.sandbox/Containerfile
-#       Structural check only. Pure text processing: no network, no writes,
-#       no podman — it runs inside the fence. Silent on success; structural
-#       errors (no FROM, FROM without an image, dangling continuation)
-#       exit 2.
-#
 #   sandbox-provision <project>/.sandbox/Containerfile
-#       Full provision (host-side, as the user, rootless podman — no sudo):
+#       (host-side, as the user, rootless podman — no sudo):
 #       podman build --net slirp4netns with the project as the build
 #       context (the file is built as-is — nothing is injected or removed),
 #       tag the image agent-<hash>:<spechash>, then create/recreate the
@@ -26,8 +20,8 @@
 #   image     = agent-<hash>:<spechash>
 #   container = agent-<hash>
 #
-# Exit: 0 success; 2 usage/structural error; 1 build failure (the existing
-# container is left untouched).
+# Exit: 0 success; 2 usage error; 1 build failure (the existing container
+# is left untouched).
 
 set -euo pipefail
 
@@ -38,77 +32,16 @@ log() { echo "sandbox-provision: $*" >&2; }
 # the baked deps are derived from them, so a lockfile change is a spec change).
 LOCKFILES=(package-lock.json requirements.txt uv.lock Cargo.lock go.sum)
 
-trim() {
-  local s="$1"
-  s="${s#"${s%%[![:space:]]*}"}"
-  s="${s%"${s##*[![:space:]]}"}"
-  printf '%s' "$s"
-}
-
 # --- args ----------------------------------------------------------------------
-if [[ $# -eq 2 && "$1" == "--check" ]]; then
-  MODE=check
-  CF_ARG="$2"
-elif [[ $# -eq 1 && "$1" != "--"* ]]; then
-  MODE=full
-  CF_ARG="$1"
-else
-  die "usage: sandbox-provision [--check] <project>/.sandbox/Containerfile"
-fi
-
-CF="$(realpath -- "$CF_ARG" 2>/dev/null)" || die "Containerfile not found: $CF_ARG"
+[[ $# -eq 1 && "$1" != "--"* ]] || die "usage: sandbox-provision <project>/.sandbox/Containerfile"
+CF="$(realpath -- "$1" 2>/dev/null)" || die "Containerfile not found: $1"
 [[ -f "$CF" ]] || die "not a file: $CF"
 CF_DIR="$(dirname -- "$CF")"
 [[ "$(basename -- "$CF_DIR")" == ".sandbox" ]] || \
   die "Containerfile must live in <project>/.sandbox/ (got: $CF)"
 PROJECT="$(realpath -- "$(dirname -- "$CF_DIR")")"
 
-# --- structural check: physical lines -> logical lines (backslash continuations)
-mapfile -t RAW < "$CF"
-LOGICAL=()
-LSTART=()
-i=0
-n=${#RAW[@]}
-while (( i < n )); do
-  line="${RAW[$i]}"
-  start=$((i + 1))
-  t="$(trim "$line")"
-  if [[ -z "$t" || "$t" == \#* ]]; then
-    i=$((i + 1))
-    continue
-  fi
-  full="$line"
-  while [[ "$full" == *\\ ]]; do
-    i=$((i + 1))
-    if (( i >= n )); then
-      die "dangling line continuation at line $start"
-    fi
-    full="$(trim "${full%\\}") $(trim "${RAW[$i]}")"
-  done
-  LOGICAL+=("$(trim "$full")")
-  LSTART+=("$start")
-  i=$((i + 1))
-done
-
-HAS_FROM=0
-for idx in "${!LOGICAL[@]}"; do
-  l="${LOGICAL[$idx]}"
-  line_no="${LSTART[$idx]}"
-  instr_uc="$(tr '[:lower:]' '[:upper:]' <<< "${l%% *}")"
-  if [[ "$instr_uc" == "FROM" ]]; then
-    HAS_FROM=1
-    [[ "$l" == *" "* ]] || die "FROM without an image at line $line_no"
-  fi
-done
-if (( HAS_FROM == 0 )); then
-  die "no FROM line — every Containerfile needs a base image"
-fi
-
-if [[ "$MODE" == check ]]; then
-  exit 0
-fi
-
-# --- full provision -------------------------------------------------------------------
+# --- provision -------------------------------------------------------------------
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 

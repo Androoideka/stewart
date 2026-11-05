@@ -137,7 +137,6 @@ host (CachyOS, user androoideka, rootless podman)
 
 provisioning (on demand, human-approved):
   agent writes .sandbox/Containerfile (in the project)
-  agent lints in the fence:  sandbox-provision --check .sandbox/Containerfile
   agent links the baked dep dirs into the project (symlinks, in the fence)
   agent: elevated-bash { command: "sandbox-provision .sandbox/Containerfile", reason }
   sandbox-provision (bash, host-side; networked during the build only)
@@ -355,20 +354,12 @@ Contract:
 Flow:
 
 1. The agent writes/updates `.sandbox/Containerfile`.
-2. The agent lints it **in the fence**: `sandbox-provision --check
-   .sandbox/Containerfile`. `--check` is pure text processing (no network,
-   no writes, no podman) — it runs inside the fence, because the
-   provisioner installs to `/usr/local/bin` (a system path, visible ro in
-   the fence; the only component that needs one, for exactly this reason).
-   Structural check only (FROM, continuations); silent on success. The
-   elevation `reason` carries the purpose, not a summary — the human
-   reads the file; the file is the review.
-3. The agent requests: `elevated-bash { command: "sandbox-provision
+2. The agent requests: `elevated-bash { command: "sandbox-provision
    .sandbox/Containerfile", reason: "node 22 + project deps for the build" }`.
    The notification shows the exact command and the reason; the human reads
    the Containerfile in the project (a host file — the human has the host)
    and approves or denies.
-4. `sandbox-provision` (host-side, as the user, rootless podman — no
+3. `sandbox-provision` (host-side, as the user, rootless podman — no
    sudo): `podman build --net slirp4netns` of the file as-is (the file on
    disk is never modified; nothing is injected or removed) with the
    project as the build context (podman's default — no detection, no
@@ -597,8 +588,7 @@ does not touch it. The content:
   toolchain lines via the base's package manager; project deps baked at
   `/deps` from the project's lockfiles — write lockfiles into the project
   if absent) → link the baked dep dirs into the project (one symlink per
-  dep dir, same name, project root) → `sandbox-provision --check
-  .sandbox/Containerfile` (in the fence) → `elevated-bash { command:
+  dep dir, same name, project root) → `elevated-bash { command:
   "sandbox-provision .sandbox/Containerfile", reason: "<purpose>" }` →
   expect the call to block until the human reads the Containerfile and
   decides.
@@ -646,7 +636,7 @@ agent-sandbox/
 │   ├── agent-ensure          # one-shot project guard (session start: git work tree, rclone refuse, file-count cap)
 │   ├── agent-shell           # bash: the bash tool's shellPath — the bwrap fence
 │   ├── sandbox-runner        # bash: the sandbox tool's runner (podman exec; missing-container recovery)
-│   └── sandbox-provision     # bash: Containerfile lint (--check) + approved build + install + container creation
+│   └── sandbox-provision     # bash: approved build + container creation (host-side)
 ├── extension/                # the pi extension (TS): registers sandbox, elevated-bash
 ├── systemd/
 │   └── elevation-gate.service
@@ -701,9 +691,7 @@ slirp4netns, git, sudo, dbus-user-session, pi-bolt (latest release,
 checksum + signature verified, installed to `~/.pi-bolt` with a link in
 `~/.local/bin`). The gate binaries are
 not a prerequisite — install.sh downloads the latest release from
-agent-elevation-gate's releases. `sandbox-provision` installs to
-`/usr/local/bin` (one sudo step at install time; it must be visible in the
-fence for `--check`).
+agent-elevation-gate's releases.
 
 **Build order** (each step independently testable):
 
@@ -712,8 +700,8 @@ fence for `--check`).
 2. Gate binaries (latest-release download) + `elevated` CLI + the extension's
    `elevated-bash` → elevation round-trip, including the `sudo` flag.
 3. `sandbox-provision` + `sandbox-runner` + the extension's `sandbox`
-   tool → the provisioning round-trip (Containerfile → `--check` →
-   elevation → build + install → container), including the denied path.
+   tool → the provisioning round-trip (Containerfile → elevation →
+   build → container), including the denied path.
 4. `verify.sh` end-to-end.
 
 ## Verification checklist
@@ -730,7 +718,6 @@ fence for `--check`).
    provisioning-flow error (names `.sandbox/Containerfile` + the elevation
    call).
 4. **Provisioning round-trip**: the agent writes `.sandbox/Containerfile`;
-   `sandbox-provision --check` runs in the fence (silent on success);
    `elevated-bash { command: "sandbox-provision .sandbox/Containerfile",
    reason: … }` triggers a desktop notification showing the exact command +
    reason; approving builds the image (verify the tag

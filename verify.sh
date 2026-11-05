@@ -28,7 +28,7 @@ set -uo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT_SHELL="${AGENT_SANDBOX_AGENT_SHELL:-$HOME/.local/bin/agent-shell}"
 SANDBOX_RUNNER="${AGENT_SANDBOX_RUNNER:-$HOME/.local/bin/sandbox-runner}"
-PROVISION="${AGENT_SANDBOX_PROVISION:-/usr/local/bin/sandbox-provision}"
+PROVISION="${AGENT_SANDBOX_PROVISION:-$HOME/.local/bin/sandbox-provision}"
 WAITER="${AGENT_SANDBOX_WAITER:-$HOME/.local/bin/elevation-waiter}"
 ELEVATED_CLI="$HOME/.local/bin/elevated"
 
@@ -243,16 +243,7 @@ check_provisioning() {
   local hash
   hash="$(project_hash "$proj")"
 
-  # Lint in the fence (the designed pre-elevation step).
   local out rc
-  out="$(fence "$proj" 'sandbox-provision --check .sandbox/Containerfile' 2>&1)"; rc=$?
-  if [[ $rc -eq 0 && -z "$out" ]]; then
-    ok "--check runs in the fence (silent on success)"
-  else
-    bad "--check in the fence (rc=$rc)"
-    note "$(head -n 6 <<<"$out")"
-  fi
-
   # --- approve path ---------------------------------------------------------------
   local logf="$WORK_DIR/prov-approve.log"
   "$WAITER" --command "sandbox-provision $proj/.sandbox/Containerfile" --reason "verify provision" --cwd "$proj" >"$logf" 2>&1 &

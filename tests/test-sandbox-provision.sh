@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 #
 # Test matrix for bin/sandbox-provision. No podman, no network: the podman
-# calls are exercised through a mock that records its arguments. Structural
-# behavior (--check) is tested directly.
+# calls are exercised through a mock that records its arguments.
 #
 # Usage: bash tests/test-sandbox-provision.sh
 
@@ -70,33 +69,6 @@ echo '{}' > "$P/package-lock.json"
 P_REAL="$(realpath "$P")"
 HASH="$(printf '%s' "$P_REAL" | sha256sum | cut -c1-12)"
 
-echo "== --check: silent on success"
-run_prov --check "$P/.sandbox/Containerfile"
-[[ $RC -eq 0 ]] && ok "exit 0" || { bad "exit 0 (got $RC: $ERR)"; }
-[[ -z "$OUT" ]] && ok "silent on success" || bad "stdout not empty: $OUT"
-[[ ! -s "$LOG" ]] && ok "--check makes no podman calls" || bad "--check made podman calls: $(cat "$LOG")"
-
-echo "== --check: structural errors"
-NPF="$WORK/nofrom/.sandbox/Containerfile"
-mkdir -p "$WORK/nofrom/.sandbox"
-printf 'RUN echo hi\n' > "$NPF"
-run_prov --check "$NPF"
-[[ $RC -eq 2 ]] && has "$ERR" "no FROM" && ok "no FROM -> exit 2" || bad "no FROM (rc=$RC: $ERR)"
-
-run_prov --check "$WORK/stray-Containerfile"
-[[ $RC -eq 2 ]] && ok "missing file -> exit 2" || bad "missing file (rc=$RC)"
-
-mkdir -p "$WORK/stray"
-printf 'FROM alpine\n' > "$WORK/stray/Containerfile"
-run_prov --check "$WORK/stray/Containerfile"
-[[ $RC -eq 2 ]] && has "$ERR" ".sandbox" && ok "outside .sandbox -> exit 2" || bad "outside .sandbox (rc=$RC: $ERR)"
-
-mv "$P/.sandbox/Containerfile" "$P/.sandbox/Containerfile.real"
-printf 'FROM alpine \\\n' > "$P/.sandbox/Containerfile"
-run_prov --check "$P/.sandbox/Containerfile"
-[[ $RC -eq 2 ]] && has "$ERR" "dangling" && ok "dangling continuation -> exit 2" || bad "dangling (rc=$RC: $ERR)"
-mv "$P/.sandbox/Containerfile.real" "$P/.sandbox/Containerfile"
-
 echo "== full: build + container (no install phase)"
 run_prov "$P/.sandbox/Containerfile"
 [[ $RC -eq 0 ]] && ok "exit 0" || { bad "exit 0 (rc=$RC: $ERR)"; }
@@ -147,17 +119,6 @@ run_prov "$P/.sandbox/Containerfile"
 T3="$(grep -oE '\-t agent-[0-9a-f]{12}:[0-9a-f]{12}' "$LOG" | head -1)"
 [[ "$T3" != "$T1" ]] && ok "lockfile change -> new tag" || bad "tag unchanged: $T3"
 
-echo "== multi-stage: passes the structural check"
-P2="$WORK/proj2"
-mkdir -p "$P2/.sandbox"
-cat > "$P2/.sandbox/Containerfile" <<'CF'
-FROM base-image AS build
-RUN echo build
-FROM final-image
-RUN echo final
-CF
-run_prov --check "$P2/.sandbox/Containerfile"
-[[ $RC -eq 0 && -z "$OUT" ]] && ok "multi-stage --check passes" || bad "multi-stage (rc=$RC: $ERR)"
 
 echo
 echo "pass: $PASS  fail: $FAIL"

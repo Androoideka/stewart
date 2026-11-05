@@ -11,8 +11,7 @@
 # Run from the repo checkout. The steps:
 #   1. prerequisites (podman, bwrap, slirp4netns, git, sudo, python3, dbus, curl)
 #   2. rootless podman registries.conf (if absent)
-#   3. scripts → ~/.local/bin, sandbox-provision → /usr/local/bin (visible in
-#      the fence for --check), extension → ~/.local/share/agent-sandbox
+#   3. scripts → ~/.local/bin, extension → ~/.local/share/agent-sandbox
 #   4. gate: latest-release binaries + system user + systemd unit + D-Bus policy
 #   5. pi-bolt: the latest release (installer + binary checksum-verified,
 #      release Ed25519-signed — see README "Trust steps")
@@ -86,11 +85,9 @@ install -m 755 \
   "$REPO_DIR/bin/agent-ensure" \
   "$REPO_DIR/bin/agent-shell" \
   "$REPO_DIR/bin/sandbox-runner" \
+  "$REPO_DIR/bin/sandbox-provision" \
   "$BIN_DIR/"
-# The provisioner must be visible inside the fence (ro) for `--check` —
-# that is the one component that needs a system path.
-sudo install -m 755 -o root -g root "$REPO_DIR/bin/sandbox-provision" /usr/local/bin/sandbox-provision
-log "installed scripts to $BIN_DIR; sandbox-provision to /usr/local/bin"
+log "installed scripts to $BIN_DIR"
 
 rm -rf "$ASSETS_DIR"
 mkdir -p "$ASSETS_DIR"

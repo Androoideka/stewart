@@ -127,7 +127,7 @@ export default function (pi: ExtensionAPI) {
       "Execute a shell command in the project's container. Commands run via /bin/sh — if you need bash, add it to the Containerfile.",
       "The environment is what the approved Containerfile says it is — toolchains and project deps were baked in at provisioning, and the environment is frozen until re-provisioned. No network: curl, wget, npm install, pip install all fail.",
       "The project is mounted read-write at its real path; files you create are owned by the host user. Project state (node_modules, .venv, build artifacts) persists in the project.",
-      "If the sandbox is not provisioned yet, the error names the flow: write .sandbox/Containerfile, lint it (sandbox-provision --check), request elevation (elevated-bash with command \"sandbox-provision .sandbox/Containerfile\").",
+      "If the sandbox is not provisioned yet, the error names the flow: write .sandbox/Containerfile, request elevation (elevated-bash with command \"sandbox-provision .sandbox/Containerfile\").",
     ].join(" "),
     parameters: Type.Object({
       command: Type.String({ description: "The shell command to run (pipes, redirects, all of it)" }),
