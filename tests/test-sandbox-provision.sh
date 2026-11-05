@@ -24,9 +24,6 @@ cat > "$MOCKDIR/podman" <<'MOCK'
 echo "$@" >> "${MOCK_LOG:?}"
 cmd="${1:-}"; sub="${2:-}"
 case "$cmd" in
-  image)
-    if [[ "$sub" == "exists" ]]; then exit "${MOCK_IMAGE_EXISTS_RC:-1}"; fi
-    exit 0 ;;
   container)
     if [[ "$sub" == "exists" ]]; then exit "${MOCK_CONTAINER_EXISTS_RC:-1}"; fi
     exit 0 ;;
@@ -74,11 +71,11 @@ run_prov "$P/.sandbox/Containerfile"
 [[ $RC -eq 0 ]] && ok "exit 0" || { bad "exit 0 (rc=$RC: $ERR)"; }
 hasl "$LOG" "build --net slirp4netns -f" && ok "build with slirp" || bad "build line: $(cat "$LOG")"
 hasl "$LOG" "-f $P_REAL/.sandbox/Containerfile" && ok "build file is the agent's file, as-is" || bad "build -f: $(cat "$LOG")"
-hasl "$LOG" "-t agent-$HASH:" && ok "image tag" || bad "image tag: $(cat "$LOG")"
+hasl "$LOG" "-t agent-$HASH " && ok "image tag" || bad "image tag: $(cat "$LOG")"
 hasl "$LOG" "$P_REAL" && ok "build context is the project" || bad "context: $(cat "$LOG")"
-has "$OUT" "image: agent-$HASH:" && ok "prints image tag" || bad "stdout: $OUT"
+has "$OUT" "image: agent-$HASH" && ok "prints image" || bad "stdout: $OUT"
 has "$OUT" "container: agent-$HASH" && ok "prints container" || bad "stdout: $OUT"
-TAG="$(grep -oE 'agent-[0-9a-f]{12}:[0-9a-f]{12}' <<< "$OUT" | head -1)"
+TAG="$(grep -oE 'agent-[0-9a-f]{12}' <<< "$OUT" | head -1)"
 [[ -n "$TAG" ]] && ok "tag format" || bad "tag format: $OUT"
 
 n_run=$(grep -c '^run' "$LOG" || true)
@@ -92,14 +89,6 @@ hasl "$LOG" '--entrypoint /bin/sh' && ok "create entrypoint" || bad "create entr
 hasl "$LOG" '-c trap "exit 0" TERM; sleep infinity & wait' && ok "supervisor cmd (trap idiom)" || bad "supervisor"
 hasl "$LOG" "start agent-$HASH" && ok "container start" || bad "start"
 
-echo "== full: image exists -> skip build"
-export MOCK_IMAGE_EXISTS_RC=0
-run_prov "$P/.sandbox/Containerfile"
-! grep -q '^build' "$LOG" && ok "no build call" || bad "build called: $(cat "$LOG")"
-hasl "$LOG" "create --name agent-$HASH" && ok "container still created" || bad "no create"
-has "$ERR" "skipping build" && ok "skip logged" || bad "skip log: $ERR"
-unset MOCK_IMAGE_EXISTS_RC
-
 echo "== full: build failure"
 export MOCK_BUILD_RC=1
 run_prov "$P/.sandbox/Containerfile"
@@ -107,18 +96,6 @@ run_prov "$P/.sandbox/Containerfile"
 has "$ERR" "build failed" && ok "names the failure" || bad "error: $ERR"
 ! grep -q '^create' "$LOG" && ok "container not recreated" || bad "create called: $(cat "$LOG")"
 unset MOCK_BUILD_RC
-
-echo "== spechash: stable, and lockfile-sensitive"
-run_prov "$P/.sandbox/Containerfile"
-T1="$(grep -oE '\-t agent-[0-9a-f]{12}:[0-9a-f]{12}' "$LOG" | head -1)"
-run_prov "$P/.sandbox/Containerfile"
-T2="$(grep -oE '\-t agent-[0-9a-f]{12}:[0-9a-f]{12}' "$LOG" | head -1)"
-[[ -n "$T1" && "$T1" == "$T2" ]] && ok "same spec -> same tag" || bad "tags differ: $T1 vs $T2"
-echo 'changed' >> "$P/package-lock.json"
-run_prov "$P/.sandbox/Containerfile"
-T3="$(grep -oE '\-t agent-[0-9a-f]{12}:[0-9a-f]{12}' "$LOG" | head -1)"
-[[ "$T3" != "$T1" ]] && ok "lockfile change -> new tag" || bad "tag unchanged: $T3"
-
 
 echo
 echo "pass: $PASS  fail: $FAIL"

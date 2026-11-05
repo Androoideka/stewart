@@ -5,9 +5,9 @@
 # Usage:  sandbox-runner <project-path> -- <command>
 #
 # Runs the command as `sh -c <command>` in the project's container
-# (agent-<hash>, hash = sha256(realpath(project))[:12]), as the host user's
-# own uid (keep-id: files the agent creates in the project are owned by the
-# host user). The runtime container has no network, and the environment is
+# (agent-<hash>, hash = sha256(realpath(project))[:12]; the image carries
+# the same name), as the host user's own uid (keep-id: files the agent
+# creates in the project are owned by the host user). The runtime container has no network, and the environment is
 # frozen — it is what the approved Containerfile says it is; there are no
 # runtime installs.
 #
@@ -33,6 +33,7 @@ COMMAND="$*"
 PROJECT="$(realpath -- "$PROJECT_ARG")"
 
 HASH="$(printf '%s' "$PROJECT" | sha256sum | cut -c1-12)"
+IMAGE="agent-$HASH"
 CONTAINER="agent-$HASH"
 # Per-project home dir (a host dir, owned by the host user): tool caches
 # (~/.npm, ~/.cache, …) — disposable cache, not state. The environment's
@@ -41,21 +42,7 @@ HOME_DIR="${AGENT_SANDBOX_HOME_ROOT:-$HOME/.cache/agent-sandbox}/$HASH/home"
 
 # --- the container (recover from the image if missing) -------------------------
 if ! podman container exists "$CONTAINER" 2>/dev/null; then
-  # No container: find the newest image for this project. Re-provisioning
-  # leaves older spechash images behind (gc: not v1); the newest is the
-  # current approved spec. .Created is RFC3339 — lexicographic sort works.
-  IMAGE=""
-  NEWEST_TIME=""
-  while read -r IMG; do
-    [[ -n "$IMG" ]] || continue
-    T="$(podman image inspect -f '{{.Created}}' "$IMG" 2>/dev/null || true)"
-    if [[ -z "$NEWEST_TIME" || "$T" > "$NEWEST_TIME" ]]; then
-      NEWEST_TIME="$T"
-      IMAGE="$IMG"
-    fi
-  done < <(podman images --filter "reference=agent-$HASH:*" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null)
-
-  if [[ -z "$IMAGE" ]]; then
+  if ! podman image exists "$IMAGE" 2>/dev/null; then
     # No image either: the sandbox is not provisioned. Name the flow.
     cat >&2 <<'FLOW'
 sandbox: no container or image for this project — the sandbox is not provisioned.

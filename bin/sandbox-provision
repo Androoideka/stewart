@@ -7,17 +7,22 @@
 #       (host-side, as the user, rootless podman — no sudo):
 #       podman build --net slirp4netns with the project as the build
 #       context (the file is built as-is — nothing is injected or removed),
-#       tag the image agent-<hash>:<spechash>, then create/recreate the
-#       container agent-<hash> (--network=none, project rw at the same
-#       path, home rw, keep-id). Prints the image tag and the container.
+#       tag the image agent-<hash>, then create/recreate the container
+#       agent-<hash> (--network=none, project rw at the same path, home
+#       rw, keep-id). Prints the image and the container.
+#
+# The build always runs: podman's layer cache is content-aware (a COPY
+# layer hashes the file's content), so a changed Containerfile or lockfile
+# re-runs exactly the layers that depend on it, and an unchanged spec is
+# all cache hits. There is no spec hash to keep in sync with the build
+# inputs — the cache is the staleness control.
 #
 # The Containerfile must live in <project>/.sandbox/ — the project is
 # derived from its location.
 #
 # Naming (must stay in sync with sandbox-runner):
 #   hash      = sha256(realpath(project))[:12]
-#   spechash  = sha256(Containerfile + the standard lockfiles, if present)[:12]
-#   image     = agent-<hash>:<spechash>
+#   image     = agent-<hash>
 #   container = agent-<hash>
 #
 # Exit: 0 success; 2 usage error; 1 build failure (the existing container
@@ -27,10 +32,6 @@ set -euo pipefail
 
 die() { echo "sandbox-provision: $*" >&2; exit 2; }
 log() { echo "sandbox-provision: $*" >&2; }
-
-# The standard lockfiles (fixed list, fixed order — part of the spechash:
-# the baked deps are derived from them, so a lockfile change is a spec change).
-LOCKFILES=(package-lock.json requirements.txt uv.lock Cargo.lock go.sum)
 
 # --- args ----------------------------------------------------------------------
 [[ $# -eq 1 && "$1" != "--"* ]] || die "usage: sandbox-provision <project>/.sandbox/Containerfile"
@@ -42,34 +43,18 @@ CF_DIR="$(dirname -- "$CF")"
 PROJECT="$(realpath -- "$(dirname -- "$CF_DIR")")"
 
 # --- provision -------------------------------------------------------------------
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-
 # Naming (in sync with sandbox-runner).
 HASH="$(printf '%s' "$PROJECT" | sha256sum | cut -c1-12)"
+IMAGE="agent-$HASH"
 CONTAINER="agent-$HASH"
-SPECHASH_INPUT="$TMP/spechash"
-cat "$CF" > "$SPECHASH_INPUT"
-for lf in "${LOCKFILES[@]}"; do
-  if [[ -f "$PROJECT/$lf" ]]; then
-    cat "$PROJECT/$lf" >> "$SPECHASH_INPUT"
-  fi
-done
-SPECHASH="$(sha256sum < "$SPECHASH_INPUT" | cut -d' ' -f1 | cut -c1-12)"
-IMAGE="agent-$HASH:$SPECHASH"
 # Per-project home dir (in sync with sandbox-runner): disposable tool cache.
 HOME_DIR="${AGENT_SANDBOX_HOME_ROOT:-$HOME/.cache/agent-sandbox}/$HASH/home"
 
-# Build (skipped when the same spec was already built). The file is built
-# as-is — nothing is injected or removed.
-if podman image exists "$IMAGE" 2>/dev/null; then
-  log "image $IMAGE exists — skipping build (same spec)"
-else
-  log "building $IMAGE (context: $PROJECT, net: slirp4netns)"
-  if ! podman build --net slirp4netns -f "$CF" -t "$IMAGE" "$PROJECT"; then
-    log "build failed — read the podman output above, fix the Containerfile, and re-provision"
-    exit 1
-  fi
+# Build. The file is built as-is — nothing is injected or removed.
+log "building $IMAGE (context: $PROJECT, net: slirp4netns)"
+if ! podman build --net slirp4netns -f "$CF" -t "$IMAGE" "$PROJECT"; then
+  log "build failed — read the podman output above, fix the Containerfile, and re-provision"
+  exit 1
 fi
 
 # The runtime container (in sync with sandbox-runner's recovery).

@@ -266,9 +266,11 @@ check_provisioning() {
   wait "$wpid"; local wrc=$?
   [[ $wrc -eq 0 ]] && ok "approved provision ran (waiter rc 0)" || { bad "provision rc=$wrc"; note "$(tail -n 5 "$logf")"; return; }
 
-  local imgs
-  imgs="$(podman images --filter "reference=agent-$hash:*" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null)"
-  [[ -n "$imgs" ]] && ok "image built (agent-$hash:<spechash>)" || bad "no image for $hash"
+  if podman image exists "agent-$hash" 2>/dev/null; then
+    ok "image built (agent-$hash)"
+  else
+    bad "no image for $hash"
+  fi
   if podman container exists "agent-$hash" 2>/dev/null; then
     ok "container created (agent-$hash)"
   else

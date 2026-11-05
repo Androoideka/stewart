@@ -37,13 +37,13 @@ through the provisioning flow:
    - **builds the image** — your Containerfile as-is (the file on disk is
      never modified; nothing is injected or removed), `--net slirp4netns`,
      the project as build context (`.containerignore` works), tagged
-     `agent-<hash>:<spechash>`;
+     `agent-<hash>`;
    - **creates the runtime container** `agent-<hash>` (`--network=none`,
      project rw at its real path, keep-id).
 
-`<hash>` = sha256 of the project's real path (first 12 hex); `<spechash>` =
-sha256 of the Containerfile + the standard lockfiles (if present)
-(first 12 hex).
+`<hash>` = sha256 of the project's real path (first 12 hex). The build
+always runs — podman's layer cache is content-aware, so an unchanged spec
+is all cache hits and a changed one re-runs only the affected layers.
 
 The runtime container has **no network** and the environment is **frozen**:
 `npm install` / `pip install` fail inside it. A new dependency is a
@@ -247,5 +247,5 @@ inactive — the agent reaches the host only through the three tools above.
   `systemctl status elevation-gate`); the request was not executed.
 - **fence mounts look wrong** — `AGENT_SANDBOX_DEBUG_LOG=/tmp/fence.log`
   and run the `bash` command; the exact bwrap argv is appended to the log.
-- **re-provisioning leaves old `spechash` images behind** — expected;
-  image GC is not v1 (DESIGN.md "Open questions").
+- **re-provisioning leaves the previous image dangling** — expected;
+  `podman image prune` removes it (DESIGN.md "Open questions").

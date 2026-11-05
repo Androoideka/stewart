@@ -10,7 +10,7 @@
 #
 # Keeps: the elevation-gate system user (remove with: sudo userdel
 # elevation-gate), project directories and their .sandbox/ dirs, and every
-# other settings key. Old spechash images are kept too (gc: not v1, see
+# other settings key. Old images are kept too (gc: not v1, see
 # DESIGN.md "Open questions").
 
 set -euo pipefail
@@ -105,4 +105,4 @@ fi
 echo
 echo "uninstall: done."
 echo "  kept: system user elevation-gate (sudo userdel elevation-gate to remove),"
-echo "        project directories and their .sandbox/ dirs, old spechash images."
+echo "        project directories and their .sandbox/ dirs, old images."

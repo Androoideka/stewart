@@ -129,7 +129,7 @@ host (CachyOS, user androoideka, rootless podman)
   ├─ bash tool ──shellPath──► agent-shell (bash) ──► bwrap
   │                               (ro host, rw project, no net, $HOME masked)
   ├─ sandbox tool ──► sandbox-runner (bash) ──► podman exec ──► container agent-<hash>
-  │                                                          (image agent-<hash>:<spechash>, --network=none)
+  │                                                          (image agent-<hash>, --network=none)
   └─ elevated-bash tool ► elevation-waiter (Rust) ──► D-Bus (system bus) ──► elevation-gate
                                                                    │
                          desktop notification ◄────────────────────┘
@@ -140,7 +140,7 @@ provisioning (on demand, human-approved):
   agent links the baked dep dirs into the project (symlinks, in the fence)
   agent: elevated-bash { command: "sandbox-provision .sandbox/Containerfile", reason }
   sandbox-provision (bash, host-side; networked during the build only)
-    └─ podman build --net slirp4netns ──► image agent-<hash>:<spechash> (toolchain + deps at /deps)
+    └─ podman build --net slirp4netns ──► image agent-<hash> (toolchain + deps at /deps)
 ```
 
 One pi extension (thin adapter), one Rust gate service, two host-side
@@ -255,14 +255,13 @@ permitted`, `Network is unreachable`, `Seccomp`, `AppArmor`, exit code 126.
 - **Name**: container `agent-<hash>`, `hash = sha256(realpath(project
   path))[:12]` — one named container per project. `realpath` first: a
   symlinked path must not create a second container for the same project.
-  Image `agent-<hash>:<spechash>`, `spechash = sha256(Containerfile + the
-  project's standard lockfiles, if present)` — the lockfile list is fixed
-  and documented (package-lock.json, requirements.txt, uv.lock,
-  Cargo.lock, go.sum). Same spec → same image → no rebuild; coming back
-  to a project days later costs zero approvals if the spec didn't change.
-  (The provisioner itself is not in the hash: it never touches the image
-  spec, and the container is recreated with the current provisioner's
-  flags on recovery anyway.)
+  Image `agent-<hash>` — the same name, one image per project, retagged
+  on every build. The build always runs: podman's layer cache is
+  content-aware (a COPY layer hashes the file's content), so a changed
+  Containerfile or lockfile re-runs exactly the layers that depend on it,
+  and an unchanged spec is all cache hits — the cache is the staleness
+  control, and there is no spec hash to keep in sync with the build
+  inputs.
 - **Runs as**: the host user's own uid, via `--userns=keep-id` +
   `podman exec --user $(id -u)` — no named user, any base image. keep-id
   maps the host user's uid to itself inside the container, so files the
@@ -349,7 +348,7 @@ Contract:
 - Lockfiles: installs run from the project's lockfiles, so the approved
   spec names exact versions. If the project has no lockfile, the agent
   resolves and writes one into the project first — the spec is persistent
-  and diffable, and the spechash covers it.
+  and diffable.
 
 Flow:
 
@@ -364,7 +363,7 @@ Flow:
    disk is never modified; nothing is injected or removed) with the
    project as the build context (podman's default — no detection, no
    exceptions; `.containerignore` works if the agent wants to exclude
-   `.git` and the like), tags the image `agent-<hash>:<spechash>`, and
+   `.git` and the like), tags the image `agent-<hash>`, and
    creates/recreates the container `agent-<hash>` (`--network=none`,
    project rw at the same path, home dir rw, keep-id). It prints the
    image tag and the container name.
@@ -720,8 +719,8 @@ agent-elevation-gate's releases.
 4. **Provisioning round-trip**: the agent writes `.sandbox/Containerfile`;
    `elevated-bash { command: "sandbox-provision .sandbox/Containerfile",
    reason: … }` triggers a desktop notification showing the exact command +
-   reason; approving builds the image (verify the tag
-   `agent-<hash>:<spechash>`), creates the container, and `sandbox` works
+   reason; approving builds the image (verify `agent-<hash>`), creates
+   the container, and `sandbox` works
    (verify baked `/deps` content is visible in the container).
 5. **Provisioning, denied**: denying returns the denial + reason to the
    agent; no image is built; no container.
@@ -763,10 +762,10 @@ agent-elevation-gate's releases.
 
 ## Open questions
 
-- **Image GC**: re-provisioning leaves old `spechash` images; a renamed
-  project dir orphans the container + images (new hash). A `gc` reconciling
-  `agent-<hash>` images/containers against existing project paths and the
-  current `.sandbox/Containerfile` hash; not v1.
+- **Image GC**: re-provisioning retags `agent-<hash>`, leaving the
+  previous image dangling (`podman image prune` removes it); a renamed
+  project dir orphans the container + image (new hash). A `gc` reconciling
+  `agent-<hash>` images/containers against existing project paths; not v1.
 - **Notification enrichment for provisioning (v2)**: the `reason` field
   carries the purpose; the Containerfile is the review. If the
   notification alone proves insufficient at the gate, the waiter could
