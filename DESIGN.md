@@ -123,7 +123,7 @@ Wiring:
 ```
 pi-bolt / pi-durable (pi-agent runtime)
   │  tools: bash | sandbox | elevated-bash
-  │  session start: pishi / the job launcher ──► agent-ensure (project guard)
+  │  session start: the launcher runs the project guard, then execs pi-bolt
   ▼
 host (CachyOS, user androoideka, rootless podman)
   ├─ bash tool ──shellPath──► agent-shell (bash) ──► bwrap
@@ -147,14 +147,15 @@ One pi extension (thin adapter), one Rust gate service, two host-side
 bash runners, one provisioner, one container per project (when
 provisioned). No other moving parts.
 
-## The project guard (agent-ensure, once at session start)
+## The project guard (in the launcher, once at session start)
 
 **VCS (once at session start, not per command)**: the
-launcher runs `agent-ensure <dir>` before starting the agent (pishi for
-interactive sessions; the job launcher for pi-durable) — the working
-directory must be problem-free before the first command. `agent-ensure`
-ensures the project is a git work tree (the check that prevents
-re-initializing an existing repo or nesting one inside a parent repo). If
+launcher runs the guard in the working directory before starting the agent
+(inlined in pishi for interactive sessions; the job launcher for
+pi-durable does the same) — the directory must be problem-free before the
+first command. The guard ensures the project is a git work tree (the check
+that prevents re-initializing an existing repo or nesting one inside a
+parent repo). If
 the dir is already inside a work tree, the project is the work tree root —
 always allowed, no init. Otherwise auto-init is guarded:
 
@@ -632,7 +633,6 @@ agent-sandbox/
 ├── uninstall.sh
 ├── verify.sh                 # asserts the invariants; CI-runnable
 ├── bin/
-│   ├── agent-ensure          # one-shot project guard (session start: git work tree, rclone refuse, file-count cap)
 │   ├── agent-shell           # bash: the bash tool's shellPath — the bwrap fence
 │   ├── sandbox-runner        # bash: the sandbox tool's runner (podman exec; missing-container recovery)
 │   └── sandbox-provision     # bash: approved build + container creation (host-side)

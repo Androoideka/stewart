@@ -69,8 +69,8 @@ cd agent-sandbox
 ```
 
 `install.sh` needs nothing compiled. It does, in order: prerequisites →
-rootless `registries.conf` (if absent) → scripts (`agent-ensure`,
-`agent-shell`, `sandbox-runner`, `sandbox-provision` → `~/.local/bin`)
+rootless `registries.conf` (if absent) → scripts (`agent-shell`,
+`sandbox-runner`, `sandbox-provision` → `~/.local/bin`)
 + the extension → the gate (latest-release binaries + system user + systemd
 unit + D-Bus policy) → pi-bolt (the **latest release**, see Trust steps) →
 the three settings keys (surgical merge into the **agent directory** — your
@@ -106,8 +106,6 @@ pi-bolt when present, otherwise `pi`.
 
 ```
 DESIGN.md                 the design (canonical)
-bin/agent-ensure          one-shot project guard (session start: git work tree,
-                          rclone refuse, file-count cap)
 bin/agent-shell           the bash tool's shellPath — the bwrap fence
 bin/sandbox-runner        the sandbox tool's runner (podman exec; recovery)
 bin/sandbox-provision     approved build + container creation (host-side)

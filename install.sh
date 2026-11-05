@@ -82,7 +82,6 @@ fi
 # --- 3. scripts + extension -----------------------------------------------------------
 mkdir -p "$BIN_DIR"
 install -m 755 \
-  "$REPO_DIR/bin/agent-ensure" \
   "$REPO_DIR/bin/agent-shell" \
   "$REPO_DIR/bin/sandbox-runner" \
   "$REPO_DIR/bin/sandbox-provision" \
@@ -215,11 +214,44 @@ else:
 PYEOF
 
 # --- 7. launcher (pi-sandbox) ----------------------------------------------------------------
-# Runs pi with the sandbox's agent directory (your main ~/.pi/agent by default).
-# Prefers pi-bolt once it is installed; plain pi works too.
+# Runs the project guard in the cwd (git work tree, guarded auto-init —
+# DESIGN.md "The project guard"), then runs pi with the sandbox's agent
+# directory (your main ~/.pi/agent by default). Prefers pi-bolt once it is
+# installed; plain pi works too.
 cat > "$BIN_DIR/pi-sandbox" <<EOF
 #!/usr/bin/env bash
 # pi-sandbox — launch pi with the sandbox's agent directory.
+#
+# Runs the project guard first (DESIGN.md "The project guard"): the working
+# directory must be problem-free before the first command — a git work tree
+# (auto-init guarded: no rclone mounts, file-count cap).
+set -euo pipefail
+
+PROJECT="\$(pwd)"
+MAX_FILES=10000   # auto-init file-count cap (constant per DESIGN.md)
+
+# Already inside a work tree (this path or a parent repo): always allowed,
+# no init.
+if ! git -C "\$PROJECT" rev-parse --git-dir >/dev/null 2>&1; then
+  # Refuse rclone (network) mounts: a project on a network mount is a flaky
+  # container bind.
+  mount_info="\$(findmnt -no FSTYPE,SOURCE -T "\$PROJECT" 2>/dev/null || true)"
+  if grep -qi 'rclone' <<<"\$mount_info"; then
+    echo "pi-sandbox: project is on an rclone mount — refusing to auto-initialize (a network mount is a flaky container bind); move the project to local storage" >&2
+    exit 2
+  fi
+  # Capped file count: streaming, bounded — finds file #10001 and exits.
+  count="\$( { find "\$PROJECT" -type f 2>/dev/null || true; } | head -n \$((MAX_FILES + 1)) | wc -l)"
+  if [[ "\$count" -gt "\$MAX_FILES" ]]; then
+    echo "pi-sandbox: directory too large to auto-initialize as a project; if you intend this as a project, run 'git init' yourself and restart" >&2
+    exit 2
+  fi
+  git -C "\$PROJECT" init -q
+  git -C "\$PROJECT" config user.name  "\${AGENT_SANDBOX_GIT_NAME:-pi-agent}"
+  git -C "\$PROJECT" config user.email "\${AGENT_SANDBOX_GIT_EMAIL:-agent@localhost}"
+  echo "pi-sandbox: auto-initialized git work tree at \$PROJECT (identity: pi-agent <agent@localhost>)" >&2
+fi
+
 export PI_CODING_AGENT_DIR="$AGENT_DIR"
 if command -v pi-bolt >/dev/null 2>&1; then exec pi-bolt "\$@"; fi
 exec pi "\$@"
