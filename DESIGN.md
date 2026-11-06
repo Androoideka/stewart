@@ -88,7 +88,7 @@ host (CachyOS, rootless podman)
   │                               (ro host, rw project, no net, $HOME masked)
   ├─ sandbox tool ──► sandbox-runner (bash) ──► podman exec ──► container agent-<hash>
   │                                                          (image agent-<hash>, --network=none)
-  └─ elevated-bash tool ► elevation-waiter (Rust) ──► D-Bus (system bus) ──► elevation-gate
+  └─ elevated-bash tool ► elevation-waiter (Rust) ──► D-Bus (session bus) ──► elevation-gate
                                                                    │
                          desktop notification ◄────────────────────┘
                          resolve: notification action, or `elevated` CLI
@@ -324,16 +324,15 @@ a command line, or a command line plus the Containerfile it names.
 An elevated request is a *named, human-resolvable* event, not a blocking
 syscall.
 
-- **elevation-gate** (systemd service, its own system user, system bus):
-  holds pending requests in memory; receives resolutions and wakes the
-  waiting caller; **cancels the request when the caller's D-Bus connection
-  dies.** Per-request state machine: `pending → approved | denied |
-  cancelled`. It never runs agent commands and never touches the session
-  bus — its service account exists only to isolate the coordinator.
+- **elevation-gate** (user systemd service, session bus; linger keeps it
+  up without a login): holds pending requests in memory; receives
+  resolutions and wakes the waiting caller; **cancels the request when the
+  caller's D-Bus connection dies.** Per-request state machine: `pending →
+  approved | denied | cancelled`. It never runs agent commands. No policy
+  file: /run/user/UID is 0700, so the session bus is the per-user boundary.
 - **elevation-waiter** (one per elevated-bash call, runs as the user):
-  registers the request with the gate (system bus), emits the desktop
-  notification (session bus — the only component that touches it), then
-  blocks awaiting the `Resolved` signal — no timeout, that's the point. It
+  registers the request with the gate (session bus), emits the desktop
+  notification, then blocks awaiting the `Resolved` signal — no timeout, that's the point. It
   watches the gate's bus name and exits with an error if the gate dies. On
   approval it runs the command directly as the user (cwd: the project) —
   **no bwrap, full access; the human approval is the only control** — or,
@@ -378,7 +377,7 @@ There is no on-disk store, no TTL, no id-hash machinery: the gate's
 in-memory pending set is the whole state, and every pending request has a
 live caller.
 
-### D-Bus interface (org.pi.bolt.elevation, path /elevation, system bus)
+### D-Bus interface (org.pi.bolt.elevation, path /elevation, session bus)
 
 - `Request(command: s, sudo: b, reason: s) -> id: s` — register; the gate
   records the command, the sudo flag, the reason, and the caller's unique
@@ -391,7 +390,7 @@ live caller.
 - `Resolve(id: s, decision: s, reason: s)` — the only way to decide.
   Allowed for the human user only; the agent has no path to this method at
   all (the tools expose only `Request`), and the container has no
-  system-bus socket to begin with. Errors if the request is not pending.
+  session-bus socket to begin with (/run is masked). Errors if the request is not pending.
 
 ### CLI surface (what the Rust repo implements; verify.sh tests exactly this)
 
@@ -436,13 +435,14 @@ elevated history [--json]
   the controls are the review (the Containerfile + lockfiles are the spec)
   and the fact that the build is a one-shot, visible, host-side event, not
   a standing capability.
-- **The agent cannot self-approve**: the tools expose only `Request`;
-  `Resolve` is restricted by system-bus policy to the human user; the
-  container has no system-bus socket.
+- **The agent cannot self-approve**: the tools expose only `Request`, and
+  the gate serves the session bus only — the container has no session-bus
+  socket (/run is masked, no /run mount).
 - **What bwrap does NOT protect against**: a malicious agent that finds a
   world-writable file outside the project (a read-only bug in the host).
-  The gate's own service account limits the blast radius of a compromised
-  gate to D-Bus access to its interface.
+  The gate's unit hardening (NoNewPrivileges, ProtectSystem=strict,
+  AF_UNIX only) limits the blast radius of a compromised gate to D-Bus
+  access to its interface.
 - **Extensions are trusted host code.** The sandbox controls the agent's
   tools, not the harness's extensions: any other extension loaded in the
   pi setup runs on the host with full access, and its subprocesses are not

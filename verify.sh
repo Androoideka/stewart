@@ -80,7 +80,7 @@ CF
 
 gate_available() {
   [[ -x "$WAITER" && -x "$ELEVATED_CLI" ]] || return 1
-  sudo -n systemctl is-active --quiet elevation-gate 2>/dev/null
+  systemctl --user is-active --quiet elevation-gate 2>/dev/null
 }
 
 # first_pending_id <command-substring> — the id of the pending request whose
@@ -403,15 +403,15 @@ check_elevation() {
       kill "$wpid4" 2>/dev/null; wait "$wpid4" 2>/dev/null
       return
     fi
-    sudo systemctl kill -s SIGKILL elevation-gate
+    systemctl --user kill -s SIGKILL elevation-gate
     wait "$wpid4"; local wrc4=$?
     [[ $wrc4 -eq 4 ]] && ok "gate SIGKILL → waiter exits 4 (gate unavailable)" || bad "gate-kill waiter rc=$wrc4 (want 4)"
     local n
     for ((n = 0; n < 20; n++)); do
-      sudo -n systemctl is-active --quiet elevation-gate 2>/dev/null && break
+      systemctl --user is-active --quiet elevation-gate 2>/dev/null && break
       sleep 0.5
     done
-    if sudo -n systemctl is-active --quiet elevation-gate 2>/dev/null; then
+    if systemctl --user is-active --quiet elevation-gate 2>/dev/null; then
       ok "gate service restarted (systemd Restart=on-failure)"
     else
       bad "gate service did not come back"

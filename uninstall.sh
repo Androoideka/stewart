@@ -2,11 +2,11 @@
 #
 # uninstall.sh — removes what install.sh installed: the scripts, pi-bolt
 # (link + ~/.pi-bolt), the extension (the agent directory's
-# extensions/agent-sandbox), the per-project cache root, the gate service
-# + binaries + bus config + system user, and settings.json (install wrote
-# it from scratch, so removing it is the exact inverse).
-# Deliberately NOT removed: images, session data, the project, the system
-# user, anything outside the agent directory.
+# extensions/agent-sandbox), the per-project cache root, the gate binaries
+# + user unit, and settings.json (install wrote it from scratch, so
+# removing it is the exact inverse).
+# Deliberately NOT removed: images, session data, the project, anything
+# outside the agent directory.
 
 
 set -euo pipefail
@@ -21,19 +21,16 @@ EXT_DIR="$AGENT_DIR/extensions/agent-sandbox"
 log() { echo "uninstall: $*"; }
 
 # --- gate ---------------------------------------------------------------------------------
-if [[ -f /etc/systemd/system/elevation-gate.service ]]; then
-  sudo systemctl disable --now elevation-gate 2>/dev/null || true
-  sudo rm -f /etc/systemd/system/elevation-gate.service
-  sudo rm -f /usr/share/dbus-1/system.d/org.pi.bolt.elevation.conf
-  sudo rm -f /usr/local/bin/elevation-gate
-  sudo systemctl daemon-reload
-  sudo systemctl restart dbus 2>/dev/null || true
-  log "removed gate (unit, D-Bus policy, service binary)"
+if [[ -f "$HOME/.config/systemd/user/elevation-gate.service" ]]; then
+  systemctl --user disable --now elevation-gate 2>/dev/null || true
+  rm -f "$HOME/.config/systemd/user/elevation-gate.service"
+  systemctl --user daemon-reload 2>/dev/null || true
+  log "removed gate user unit"
 fi
 
 # --- scripts + binaries ---------------------------------------------------------------------
 for f in agent-shell sandbox-runner sandbox-provision pishi \
-         elevation-waiter elevated-askpass elevated; do
+         elevation-gate elevation-waiter elevated-askpass elevated; do
   rm -f "$BIN_DIR/$f"
 done
 log "removed scripts and gate user binaries from $BIN_DIR"
@@ -59,5 +56,4 @@ fi
 rm -f "$SETTINGS_FILE"
 echo
 echo "uninstall: done."
-echo "  kept: system user elevation-gate (sudo userdel elevation-gate to remove),"
-echo "        project directories and their .sandbox/ dirs, old images."
+echo "  kept: project directories and their .sandbox/ dirs, old images."

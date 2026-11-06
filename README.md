@@ -97,7 +97,7 @@ Neither external component is pinned by version — both come from their
   (no network, frozen environment). Bake the dep into `/deps` in the
   Containerfile (and link it into the project) and re-provision.
 - **`elevated-bash` returns rc 4** — the gate service is down (`systemctl
-  status elevation-gate`); the request was not executed.
+  --user status elevation-gate`); the request was not executed.
 - **fence mounts look wrong** — `AGENT_SANDBOX_DEBUG_LOG=/tmp/fence.log`
   and run the `bash` command; the exact bwrap argv is appended to the log.
 - **re-provisioning leaves the previous image dangling** — expected;

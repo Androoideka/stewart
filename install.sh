@@ -44,10 +44,8 @@ check_prereq git         git
 check_prereq sudo        sudo
 check_prereq jq          jq
 check_prereq curl        curl
-[[ -S /run/dbus/system_bus_socket ]] || missing_pkgs+=(dbus)
-if [[ -n "${XDG_RUNTIME_DIR:-}" && ! -S "$XDG_RUNTIME_DIR/bus" ]] && ! command -v dbus-run-session >/dev/null 2>&1; then
-  missing_pkgs+=(dbus-user-session)
-fi
+# The gate is a user service on the user bus; the bus daemon is the dbus package.
+command -v dbus-daemon >/dev/null 2>&1 || missing_pkgs+=(dbus)
 if [[ ${#missing_pkgs[@]} -gt 0 ]]; then
   log "installing missing prerequisites: ${missing_pkgs[*]}"
   sudo pacman -S --needed --noconfirm "${missing_pkgs[*]}"
@@ -70,7 +68,7 @@ mkdir -p "$(dirname "$EXT_DIR")"
 cp -r "$REPO_DIR/pi/extensions/agent-sandbox" "$EXT_DIR"
 log "installed extension to $EXT_DIR (its package.json declares typebox; pi installs the extension's deps itself)"
 
-# --- 3. gate: latest-release binaries + system user + unit + D-Bus policy -----
+# --- 3. gate: latest-release binaries + user unit --------------------------------
 fetch_verified() {
   local url="$1" sums_url="$2" dest="$3"
   curl -fsSL --retry 3 -o "$dest" "$url"
@@ -97,22 +95,20 @@ install_gate() {
   log "downloading gate ${GATE_REPO} (latest release: ${tag})"
   fetch_verified "$base/$artifact" "$base/SHA256SUMS" "$tmp/$artifact"
   tar -xzf "$tmp/$artifact" -C "$tmp"
-  sudo install -m 755 -o root -g root "$tmp/elevation-gate" /usr/local/bin/elevation-gate
-  install -m 755 "$tmp/elevation-waiter" "$tmp/elevated-askpass" "$tmp/elevated" "$BIN_DIR/"
-  log "installed gate binaries (elevation-gate → /usr/local/bin, waiter/askpass/elevated → $BIN_DIR)"
+  install -m 755 "$tmp/elevation-gate" "$tmp/elevation-waiter" "$tmp/elevated-askpass" "$tmp/elevated" "$BIN_DIR/"
+  log "installed gate binaries to $BIN_DIR"
 
-  if ! getent passwd elevation-gate >/dev/null; then
-    sudo useradd --system --user-group --home-dir /var/lib/elevation-gate --shell /usr/sbin/nologin elevation-gate
-    log "created system user elevation-gate"
+  # User service: linger keeps it up without a login; the session bus is the
+  # broker and /run/user/UID is 0700, so no policy file is needed.
+  mkdir -p "$HOME/.config/systemd/user"
+  install -m 644 "$REPO_DIR/systemd/elevation-gate.service" "$HOME/.config/systemd/user/elevation-gate.service"
+  if [[ -n "${XDG_RUNTIME_DIR:-}" && -S "$XDG_RUNTIME_DIR/bus" ]]; then
+    systemctl --user daemon-reload
+    systemctl --user enable --now elevation-gate
+    log "gate user service enabled and running"
+  else
+    warn "user bus not running — the unit is installed but not enabled; enable linger (loginctl enable-linger $(id -un)) and re-run"
   fi
-  sudo install -m 644 "$REPO_DIR/systemd/elevation-gate.service" /etc/systemd/system/elevation-gate.service
-  sed "s/@UID@/$(id -u)/" "$REPO_DIR/dbus/org.pi.bolt.elevation.conf" \
-    | sudo tee /usr/share/dbus-1/system.d/org.pi.bolt.elevation.conf >/dev/null
-  sudo systemctl daemon-reload
-  sudo systemctl enable --now elevation-gate
-  # System-bus policy files are read at daemon start.
-  sudo systemctl restart dbus || warn "could not restart dbus (the new policy applies on next boot)"
-  log "gate service enabled and running; D-Bus policy installed"
 }
 install_gate
 

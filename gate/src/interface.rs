@@ -1,4 +1,4 @@
-//! The D-Bus interface: `org.pi.bolt.elevation`, path `/elevation` (system bus).
+//! The D-Bus interface: `org.pi.bolt.elevation`, path `/elevation` (session bus).
 //!
 //!   Request(command: s, sudo: b, reason: s) -> id: s
 //!   List()      -> a(request)   pending + recent history

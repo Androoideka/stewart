@@ -1,8 +1,8 @@
 //! agent-elevation-gate — human-in-the-loop host elevation.
 //!
 //! One crate, four binaries:
-//!   elevation-gate    the systemd service; owns org.pi.bolt.elevation on the
-//!                     system bus; holds pending requests + bounded history;
+//!   elevation-gate    the user systemd service; owns org.pi.bolt.elevation
+//!                     on the session bus; holds pending requests + bounded history;
 //!                     cancels a request when its waiter's bus name disappears.
 //!   elevation-waiter  one per elevated-bash call; registers a request, emits
 //!                     the desktop notification, blocks on `Resolved` (no
@@ -14,7 +14,7 @@
 
 pub mod interface;
 
-/// D-Bus bus name owned by the gate (system bus).
+/// D-Bus bus name owned by the gate (session bus).
 pub const BUS_NAME: &str = "org.pi.bolt.elevation";
 /// Object path for the interface.
 pub const OBJECT_PATH: &str = "/elevation";
