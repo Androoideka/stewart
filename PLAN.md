@@ -58,6 +58,8 @@ elevated-askpass.
   YubiKey presence + PIN (system-auth): askpass carries the PIN, the key
   must be physically in the host, and the gate's UI stays neutral
   ("authentication required" + the prompt, not "enter your password").
+  Deliberate: sudo elevation is local-only (key touch) — phone approval
+  covers non-sudo commands only; that is the design, not a limitation.
 - Tests: state machine, caller-death cancellation, history bound,
   interface contract.
 
