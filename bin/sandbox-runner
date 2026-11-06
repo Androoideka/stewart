@@ -16,22 +16,16 @@ log() { echo "sandbox-runner: $*" >&2; }
 PROJECT_ARG="$1"; shift 2
 COMMAND="$*"
 [[ -d "$PROJECT_ARG" ]] || die "project path is not a directory: $PROJECT_ARG"
-# realpath first: a symlinked path must not address a second container for
-# the same project.
 PROJECT="$(realpath -- "$PROJECT_ARG")"
 
 HASH="$(printf '%s' "$PROJECT" | sha256sum | cut -c1-12)"
 IMAGE="agent-$HASH"
 CONTAINER="agent-$HASH"
-# Per-project home dir (a host dir, owned by the host user): tool caches
-# (~/.npm, ~/.cache, …) — disposable cache, not state. The environment's
-# source of truth is the Containerfile + lockfiles.
 HOME_DIR="${AGENT_SANDBOX_HOME_ROOT:-$HOME/.cache/agent-sandbox}/$HASH/home"
 
 # --- the container (recover from the image if missing) -------------------------
 if ! podman container exists "$CONTAINER" 2>/dev/null; then
   if ! podman image exists "$IMAGE" 2>/dev/null; then
-    # No image either: the sandbox is not provisioned. Name the flow.
     cat >&2 <<'FLOW'
 sandbox: no container or image for this project — the sandbox is not provisioned.
 Provision it:
@@ -46,11 +40,8 @@ FLOW
   log "recreating container $CONTAINER from image $IMAGE (same approved spec — no new approval)"
   mkdir -p "$HOME_DIR"
   # Must stay in sync with sandbox-provision's container creation.
-  # --entrypoint /bin/sh: the image's ENTRYPOINT (if the agent set one)
-  # must not wrap the supervisor; sh exists on every base.
-  # PID 1 idiom: trap TERM so podman stop is instant (plain sleep as
-  # PID 1 ignores it and pays the stop timeout), and sh wait reaps
-  # orphans reparented to it.
+  # PID 1 idiom: trap TERM so podman stop is instant (plain sleep as PID 1
+  # ignores it and pays the stop timeout), and sh wait reaps orphans.
   podman create \
     --name "$CONTAINER" \
     --userns=keep-id \

@@ -61,8 +61,6 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 # project_hash <project> — the runner/provisioner naming contract.
 project_hash() { printf '%s' "$(realpath -- "$1")" | sha256sum | cut -c1-12; }
 
-# fence <project> <command> — run <command> in the fence via the shellPath
-# form (the only form: cd to the project, `agent-shell -c`).
 fence() {
   (cd "$1" && exec "$AGENT_SHELL" -c "$2")
 }
@@ -80,7 +78,6 @@ RUN mkdir -p /deps && touch /deps/verify-dep
 CF
 }
 
-# gate_available — the elevation round-trip needs the gate installed + running.
 gate_available() {
   [[ -x "$WAITER" && -x "$ELEVATED_CLI" ]] || return 1
   sudo -n systemctl is-active --quiet elevation-gate 2>/dev/null
@@ -93,7 +90,6 @@ first_pending_id() {
     'first(.[]? | select(.status == "pending" and ((.command // "") | contains($n))) | .id) // empty'
 }
 
-# ================================================================================
 check_fence() {
   echo "== fence: the bash tool lands in the fence"
   local proj="$WORK_DIR/proj-fence"
@@ -114,9 +110,6 @@ check_fence() {
   out="$(fence "$proj" 'timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"' 2>&1)"; rc=$?
   [[ $rc -ne 0 ]] && ok "no network in the fence (connect failed)" || bad "network check: connect succeeded (rc=$rc)"
 
-  # The masked $HOME is a fresh empty tmpfs (bwrap >=0.13 preserves the
-  # original dir's ownership, so it is user-writable scratch — but the real
-  # contents are invisible and the host sees nothing written in it).
   out="$(fence "$proj" 'ls -a $HOME' 2>&1)"; rc=$? # SC2016: $HOME expands in the fence (the masked one)
   if [[ $rc -eq 0 && "$out" != *".ssh"* && "$out" != *".bashrc"* ]]; then
     ok "\$HOME masked (no real dotfiles visible)"
@@ -136,13 +129,11 @@ check_fence() {
     && ok "fence marker owned by the host user" \
     || bad "marker uid='${marker_uid:-none}' (want $(id -u))"
 
-  # /tmp is writable and fresh per command.
   fence "$proj" 'touch /tmp/verify-fresh-marker' >/dev/null 2>&1
   out="$(fence "$proj" 'ls /tmp/verify-fresh-marker' 2>&1)"; rc=$?
   [[ $rc -ne 0 ]] && ok "/tmp fresh per command (marker did not persist)" || bad "/tmp persisted across commands"
 }
 
-# ================================================================================
 check_tool_surface() {
   echo "== tool-surface: the settings contract"
   if [[ ! -f "$SETTINGS_FILE" ]]; then
@@ -152,7 +143,6 @@ check_tool_surface() {
   fi
 }
 
-# ================================================================================
 check_sandbox_unprovisioned() {
   echo "== sandbox-unprovisioned: the not-provisioned error names the flow"
   local proj="$WORK_DIR/proj-unprov"
@@ -167,7 +157,6 @@ check_sandbox_unprovisioned() {
   fi
 }
 
-# ================================================================================
 check_provisioning() {
   echo "== provisioning: the gate round-trip (approve + deny)"
   if [[ "$SKIP_PROVISIONING" -eq 1 ]]; then
@@ -270,7 +259,6 @@ check_provisioning() {
   fi
 }
 
-# ================================================================================
 check_statelessness() {
   echo "== statelessness: the container is recreatable; the image is the env"
   if [[ "$SKIP_PROVISIONING" -eq 1 ]]; then
@@ -311,7 +299,6 @@ check_statelessness() {
   fi
 }
 
-# ================================================================================
 check_elevation() {
   echo "== elevation: the gate round-trip"
   if [[ "$SKIP_ELEVATION" -eq 1 ]]; then
@@ -429,7 +416,6 @@ check_elevation() {
     else
       bad "gate service did not come back"
     fi
-    # The next request works after the restart.
     "$WAITER" --command 'echo post-restart-marker' --reason "verify post-restart" --cwd "$proj" >"$WORK_DIR/waiter-post.log" 2>&1 &
     local wpid5=$!
     sleep 2
@@ -446,7 +432,6 @@ check_elevation() {
   fi
 }
 
-# ================================================================================
 check_fence_argv() {
   echo "== fence-argv: the bwrap policy audit"
   local proj="$WORK_DIR/proj6"
@@ -468,7 +453,6 @@ check_fence_argv() {
   [[ $fail -eq 0 ]] && ok "bwrap argv matches the policy"
 }
 
-# ================================================================================
 for c in "${SELECTED[@]}"; do
   "check_$c"
 done

@@ -49,7 +49,6 @@ run_prov() {
   ERR="$(cat "$WORK/err")"
 }
 
-# --- fixture project --------------------------------------------------------------
 P="$WORK/proj"
 mkdir -p "$P/.sandbox"
 cat > "$P/.sandbox/Containerfile" <<'CF'
@@ -66,7 +65,7 @@ echo '{}' > "$P/package-lock.json"
 P_REAL="$(realpath "$P")"
 HASH="$(printf '%s' "$P_REAL" | sha256sum | cut -c1-12)"
 
-echo "== full: build + container (no install phase)"
+echo "== full: build + container"
 run_prov "$P/.sandbox/Containerfile"
 [[ $RC -eq 0 ]] && ok "exit 0" || { bad "exit 0 (rc=$RC: $ERR)"; }
 hasl "$LOG" "build --net slirp4netns -f" && ok "build with slirp" || bad "build line: $(cat "$LOG")"

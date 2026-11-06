@@ -77,15 +77,15 @@ while read -r -a F; do
   elif [[ "$MP" == "/dev" ]]; then
     continue
   elif [[ "$MP" == "/dev/pts" || "$MP" == "/dev/shm" ]]; then
-    continue   # --dev provides these
+    continue
   elif [[ "$MP" == /dev/* ]]; then
     BWRAP+=(--tmpfs "$MP")
   elif [[ "$MP" == "/tmp" ]]; then
-    continue   # one fresh writable tmpfs covers /tmp
+    continue
   elif [[ "$MP" == /tmp/* ]]; then
     BWRAP+=(--tmpfs "$MP")
   elif [[ "$MP" == "/run" ]]; then
-    continue   # one empty tmpfs covers /run
+    continue
   elif [[ "$MP" == /run/* ]]; then
     BWRAP+=(--tmpfs "$MP")
   elif [[ "$FSTYPE" == fuse.* ]]; then
@@ -102,10 +102,10 @@ if bwrap --help 2>&1 | grep -q -- '--dev DEST'; then
 else
   BWRAP+=(--dev)
 fi
-BWRAP+=(--tmpfs /tmp)                   # fresh writable /tmp
-BWRAP+=(--tmpfs /run)                   # empty mask over the host's /run
-BWRAP+=(--tmpfs "$HOME")                # mask $HOME (before the project bind)
-BWRAP+=(--tmpfs /root)                  # mask /root
+BWRAP+=(--tmpfs /tmp)
+BWRAP+=(--tmpfs /run)
+BWRAP+=(--tmpfs "$HOME")                # before the project bind
+BWRAP+=(--tmpfs /root)
 BWRAP+=(--bind "$PROJECT" "$PROJECT")   # lands last: project rw at its real path
 BWRAP+=(--die-with-parent --new-session)
 BWRAP+=(-- bash -c "$COMMAND")
@@ -117,7 +117,6 @@ if [[ -n "$DEBUG_LOG" ]]; then
   } >> "$DEBUG_LOG"
 fi
 
-# --- run -----------------------------------------------------------------------------
 ERR_FILE="$(mktemp)"
 trap 'rm -f "$ERR_FILE"' EXIT
 

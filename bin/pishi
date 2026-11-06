@@ -13,14 +13,11 @@ MAX_FILES=10000   # auto-init file-count cap (constant per DESIGN.md)
 # Already inside a work tree (this path or a parent repo): always allowed,
 # no init.
 if ! git -C "$PROJECT" rev-parse --git-dir >/dev/null 2>&1; then
-  # Refuse rclone (network) mounts: a project on a network mount is a flaky
-  # container bind.
   mount_info="$(findmnt -no FSTYPE,SOURCE -T "$PROJECT" 2>/dev/null || true)"
   if grep -qi 'rclone' <<<"$mount_info"; then
     echo "pishi: project is on an rclone mount — refusing to auto-initialize (a network mount is a flaky container bind); move the project to local storage" >&2
     exit 2
   fi
-  # Capped file count: streaming, bounded — finds file #10001 and exits.
   # find may exit non-zero on unreadable subdirs; tolerate it — the count of
   # readable files is what matters.
   count="$( { find "$PROJECT" -type f 2>/dev/null || true; } | head -n $((MAX_FILES + 1)) | wc -l)"
@@ -34,8 +31,6 @@ if ! git -C "$PROJECT" rev-parse --git-dir >/dev/null 2>&1; then
   echo "pishi: auto-initialized git work tree at $PROJECT (identity: pi-agent <agent@localhost>)" >&2
 fi
 
-# The sandboxed pi IS your pi: one config, one session history, one model
-# registry — pin the agent directory to your main one.
 export PI_CODING_AGENT_DIR="$HOME/.pi/agent"
 if command -v pi-bolt >/dev/null 2>&1; then exec pi-bolt "$@"; fi
 exec pi "$@"

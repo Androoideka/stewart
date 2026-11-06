@@ -15,17 +15,12 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="$HOME/.local/bin"
-# The agent directory is your main pi's dir (~/.pi/agent) — the sandboxed
-# pi IS your pi: one config, one session history, one model registry.
 AGENT_DIR="$HOME/.pi/agent"
 SETTINGS_FILE="$AGENT_DIR/settings.json"
-# The extension lives in the agent directory's extensions/ — pi's standard
-# layout (settings at the root, extensions below it).
 EXT_DIR="$AGENT_DIR/extensions/agent-sandbox"
 
-# External components — latest release + SHA256SUMS-verified (README "Trust steps"):
-GATE_REPO="${AGENT_SANDBOX_GATE_REPO:-}"  # the Rust gate repo; unset until it exists (that step is skipped)
-PI_BOLT_REPO="opensec-git/Pi-Bolt"        # upstream; always the latest release
+GATE_REPO="${AGENT_SANDBOX_GATE_REPO:-}"
+PI_BOLT_REPO="opensec-git/Pi-Bolt"
 
 log()  { echo "install: $*"; }
 warn() { echo "install: WARNING: $*" >&2; }
@@ -37,7 +32,6 @@ die()  { echo "install: ERROR: $*" >&2; exit 1; }
 [[ "$(id -u)" -ne 0 ]] || die "run as the normal user (rootless podman), not root"
 
 # --- 1. prerequisites -----------------------------------------------------------
-# <binary> <pacman package>
 missing_pkgs=()
 check_prereq() {
   local bin="$1" pkg="$2"
@@ -87,12 +81,9 @@ rm -rf "$EXT_DIR"
 mkdir -p "$(dirname "$EXT_DIR")"
 cp -r "$REPO_DIR/pi/extensions/agent-sandbox" "$EXT_DIR"
 log "installed extension to $EXT_DIR (its package.json declares typebox; pi installs the extension's deps itself)"
-# The system prompt (the world description) is user-managed global content —
-# install does not touch it.
 
 # --- 4. gate: latest-release binaries + system user + unit + D-Bus policy -----
 fetch_verified() {
-  # <artifact-url> <sha256sums-url> <dest-file>
   local url="$1" sums_url="$2" dest="$3"
   curl -fsSL --retry 3 -o "$dest" "$url"
   curl -fsSL --retry 3 -o "$dest.sums" "$sums_url"
@@ -138,11 +129,8 @@ install_gate() {
 install_gate
 
 # --- 5. pi-bolt (always the latest release) ---------------------------------------------
-# Delegated to the installer shipped in the release itself: it resolves
-# "latest", auto-selects the CPU variant (AVX2 vs baseline), verifies the
-# binary's SHA-256 against the release's SHA256SUMS and the release's
-# Ed25519 signature, and handles upgrades with rollback. We verify the
-# installer script against the same SHA256SUMS before running it.
+# Delegated to the release's own installer (README "Trust steps"); we verify
+# it against SHA256SUMS before running it.
 install_pi_bolt() {
   local tmp base
   tmp="$(mktemp -d)"
@@ -161,13 +149,10 @@ install_pi_bolt() {
 install_pi_bolt
 
 # --- 6. settings (written from scratch) ---------------------------------------------------------
-# The agent directory's settings file is the sandbox's: the three contract
-# keys, nothing else. An existing file is overwritten.
 mkdir -p "$(dirname "$SETTINGS_FILE")"
 sed "s|\"~|\"$HOME|g" "$REPO_DIR/pi/settings.json" > "$SETTINGS_FILE"
 log "wrote $SETTINGS_FILE (the three contract keys, from scratch)"
 
-# --- summary -------------------------------------------------------------------------------
 echo
 echo "install: done."
 echo "  run the sandboxed pi:   pishi"

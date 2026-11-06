@@ -6,11 +6,6 @@
 # has neither, so it can't do this step itself. The artifacts land in the
 # project (shared with the container), so the container can see them after.
 #
-# What it does:
-#   1. checks cargo is available
-#   2. vendors the gate's crates      -> gate/vendor/  + gate/Cargo.lock
-#   3. builds the gate offline        -> gate/target/release/
-#
 # Supply-chain anchor: gate/Cargo.lock (pinned versions + checksums).
 # Audit THAT, not the image. .cargo/config.toml already routes crates-io to
 # the local vendor/ dir, so the offline build below uses only vendored
@@ -40,7 +35,7 @@ cd "$GATE_DIR"
 echo "==> Vendoring crates into gate/vendor/ (this hits crates.io) ..."
 cargo vendor
 PKGS="$(grep -c '^name = ' Cargo.lock)"
-echo "==> Vendored $PKGS packages. Supply-chain anchor: gate/Cargo.lock"
+echo "==> Vendored $PKGS packages."
 
 # --- 3. build offline (verifies the vendoring is complete) --------------------
 echo "==> Building the gate offline (uses only gate/vendor/) ..."

@@ -5,8 +5,8 @@
 # extensions/agent-sandbox), the per-project cache root, the gate service
 # + binaries + bus config + system user, and settings.json (install wrote
 # it from scratch, so removing it is the exact inverse).
-# Deliberately NOT removed: containers/images (podman manages them),
-# session data, the project, anything outside the agent directory.
+# Deliberately NOT removed: images, session data, the project, the system
+# user, anything outside the agent directory.
 
 
 set -euo pipefail
@@ -38,7 +38,7 @@ for f in agent-shell sandbox-runner sandbox-provision pishi \
 done
 log "removed scripts and gate user binaries from $BIN_DIR"
 
-# --- pi-bolt (upstream layout: ~/.pi-bolt + the pi-bolt link) --------------------------------
+# --- pi-bolt -----------------------------------------------------------------------------
 rm -f "$BIN_DIR/pi-bolt"
 rm -rf "$HOME/.pi-bolt"
 log "removed pi-bolt (link + ~/.pi-bolt)"
@@ -55,7 +55,7 @@ if [[ ${#containers[@]} -gt 0 ]]; then
   log "removed containers: ${containers[*]}"
 fi
 
-# --- settings (the file is the sandbox's — install wrote it from scratch) ------------------------
+# --- settings ------------------------------------------------------------------------------
 rm -f "$SETTINGS_FILE"
 echo
 echo "uninstall: done."

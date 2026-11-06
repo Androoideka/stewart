@@ -27,17 +27,14 @@ PROJECT="$(realpath -- "$(dirname -- "$CF_DIR")")"
 HASH="$(printf '%s' "$PROJECT" | sha256sum | cut -c1-12)"
 IMAGE="agent-$HASH"
 CONTAINER="agent-$HASH"
-# Per-project home dir (in sync with sandbox-runner): disposable tool cache.
 HOME_DIR="${AGENT_SANDBOX_HOME_ROOT:-$HOME/.cache/agent-sandbox}/$HASH/home"
 
-# Build. The file is built as-is — nothing is injected or removed.
 log "building $IMAGE (context: $PROJECT, net: slirp4netns)"
 if ! podman build --net slirp4netns -f "$CF" -t "$IMAGE" "$PROJECT"; then
   log "build failed — read the podman output above, fix the Containerfile, and re-provision"
   exit 1
 fi
 
-# The runtime container (in sync with sandbox-runner's recovery).
 # PID 1 idiom: trap TERM so podman stop is instant (plain sleep as
 # PID 1 ignores it and pays the stop timeout), and sh wait reaps
 # orphans reparented to it. /bin/sh: the image's ENTRYPOINT must not
