@@ -1,5 +1,7 @@
 # agent-sandbox
 
+> **STALE — tool surface (superseded):** the "Tool surface" table and the `elevated-bash` references below describe the previous three-tool design. The current design is ONE shell with sudo-style tier prefixes (bare = fence, `sandbox`, `user`, `sudo`) — see PLAN.md.
+
 Provisioning repo for the agent sandbox + host-elevation layer, per
 [DESIGN.md](DESIGN.md). Zero-build: the scripts come from this repo; the
 gate binaries and pi-bolt come from their latest releases, checksum-verified
