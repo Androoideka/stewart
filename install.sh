@@ -2,11 +2,11 @@
 #
 # install.sh — zero-build install. Never compiles; in order:
 #   1. host + prerequisite packages (installs missing ones)
-#   2. pi-bolt — always the latest release (the release's own install.sh
+#   2. scripts → ~/.local/bin, extension → the agent directory's extensions/
+#   3. the gate from the latest release of the gate repo (checksum-verified)
+#   4. pi-bolt — always the latest release (the release's own install.sh
 #      verifies the binary against SHA256SUMS + the release's Ed25519
 #      signature; install.sh verifies that install.sh before running it)
-#   3. scripts → ~/.local/bin, extension → the agent directory's extensions/
-#   4. the gate from the latest release of the gate repo (checksum-verified)
 #   5. writes the agent directory's settings.json from scratch (the contract)
 # Idempotent: every step is check-then-act.
 
@@ -55,19 +55,7 @@ else
   log "prerequisites present"
 fi
 
-# --- 2. rootless podman registries.conf -------------------------------------------
-REGISTRIES_CONF="$HOME/.config/containers/registries.conf"
-if [[ ! -f "$REGISTRIES_CONF" ]]; then
-  log "creating minimal $REGISTRIES_CONF (rootless short-name resolution)"
-  mkdir -p "$(dirname "$REGISTRIES_CONF")"
-  cat > "$REGISTRIES_CONF" <<'EOF'
-unqualified_search_registries = ["docker.io"]
-EOF
-else
-  log "registries.conf present"
-fi
-
-# --- 3. scripts + extension -----------------------------------------------------------
+# --- 2. scripts + extension -----------------------------------------------------------
 mkdir -p "$BIN_DIR"
 install -m 755 \
   "$REPO_DIR/bin/agent-shell" \
@@ -82,7 +70,7 @@ mkdir -p "$(dirname "$EXT_DIR")"
 cp -r "$REPO_DIR/pi/extensions/agent-sandbox" "$EXT_DIR"
 log "installed extension to $EXT_DIR (its package.json declares typebox; pi installs the extension's deps itself)"
 
-# --- 4. gate: latest-release binaries + system user + unit + D-Bus policy -----
+# --- 3. gate: latest-release binaries + system user + unit + D-Bus policy -----
 fetch_verified() {
   local url="$1" sums_url="$2" dest="$3"
   curl -fsSL --retry 3 -o "$dest" "$url"
@@ -128,7 +116,7 @@ install_gate() {
 }
 install_gate
 
-# --- 5. pi-bolt (always the latest release) ---------------------------------------------
+# --- 4. pi-bolt (always the latest release) ---------------------------------------------
 # Delegated to the release's own installer (README "Trust steps"); we verify
 # it against SHA256SUMS before running it.
 install_pi_bolt() {
@@ -148,7 +136,7 @@ install_pi_bolt() {
 }
 install_pi_bolt
 
-# --- 6. settings (written from scratch) ---------------------------------------------------------
+# --- 5. settings (written from scratch) ---------------------------------------------------------
 mkdir -p "$(dirname "$SETTINGS_FILE")"
 sed "s|\"~|\"$HOME|g" "$REPO_DIR/pi/settings.json" > "$SETTINGS_FILE"
 log "wrote $SETTINGS_FILE (the three contract keys, from scratch)"
