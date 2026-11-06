@@ -44,7 +44,7 @@ elevated-askpass.
 - Cargo workspace at the repo root; the existing gate/ scaffold becomes a member.
 - D-Bus stack: zbus (decision, see open items).
 - protocol crate: Request, Resolved signal, List, Resolve, plus
-  **RequestPassword** (new — the askpass delivery method; same
+  **RequestAuth** (new — the askpass delivery method; same
   pending → provided|cancelled semantics as approvals).
 
 ### 2. gate project
@@ -53,8 +53,11 @@ elevated-askpass.
   notification on Request; the user unit is already in the repo.
 - elevated CLI: `list [--json]`, `resolve <id> approve|deny --reason` —
   the phone-safe surface, and the extension's interface.
-- elevated-askpass: argv[1] = prompt → RequestPassword → stdout;
-  non-zero exit on cancel so sudo fails cleanly.
+- elevated-askpass: argv[1] = prompt → RequestAuth → stdout;
+  non-zero exit on cancel so sudo fails cleanly. The user's PAM stack is
+  YubiKey presence + PIN (system-auth): askpass carries the PIN, the key
+  must be physically in the host, and the gate's UI stays neutral
+  ("authentication required" + the prompt, not "enter your password").
 - Tests: state machine, caller-death cancellation, history bound,
   interface contract.
 
