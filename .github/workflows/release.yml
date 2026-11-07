@@ -1,0 +1,32 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: test
+        run: cargo test --workspace
+      - name: build
+        run: cargo build --release --workspace
+      - name: assemble
+        run: |
+          mkdir -p dist/stewart/bin dist/stewart/systemd
+          cp target/release/agent-shell target/release/hitl-gate \
+             target/release/hitl target/release/sudo-askpass dist/stewart/bin/
+          cp systemd/hitl-gate.service dist/stewart/systemd/
+          tar czf "stewart-${GITHUB_REF_NAME}-x86_64-linux.tar.gz" -C dist stewart
+          sha256sum "stewart-${GITHUB_REF_NAME}-x86_64-linux.tar.gz" > SHA256SUMS
+      - name: publish
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            stewart-${GITHUB_REF_NAME}-x86_64-linux.tar.gz
+            SHA256SUMS

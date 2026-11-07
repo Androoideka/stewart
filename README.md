@@ -155,14 +155,47 @@ Binaries (→ ~/.local/bin): agent-shell, hitl-gate, hitl, sudo-askpass.
 - Extensions are trusted host code: the pen and the container control the
   agent's execution, not the harness's extensions.
 
+## Install
+
+No installer: the release artifacts come from GitHub Actions (tag push),
+and this section is the whole install. Every line is one you read and
+typed; nothing is piped to a shell.
+
+    TAG=v0.1.0   # the tag you are installing
+    BASE=https://github.com/<owner>/stewart/releases/download/$TAG
+    curl -fLO "$BASE/stewart-$TAG-x86_64-linux.tar.gz"
+    curl -fLO "$BASE/SHA256SUMS"
+    sha256sum -c SHA256SUMS
+    tar xzf "stewart-$TAG-x86_64-linux.tar.gz"
+    install -Dm755 stewart/bin/* "$HOME/.local/bin/"
+    install -Dm644 stewart/systemd/hitl-gate.service \
+        "$HOME/.config/systemd/user/hitl-gate.service"
+    systemctl --user daemon-reload
+    systemctl --user enable --now hitl-gate
+
+The pi contract (the settings.json where pi runs):
+
+    { "shellPath": "~/.local/bin/agent-shell", "defaultTools": ["bash"] }
+
+Verify — each must pass; together they are the install's exit condition:
+
+    systemctl --user is-active hitl-gate             # active
+    busctl --user list | grep org.hitl.elevation     # owned by the gate
+    agent-shell -c 'ls'                              # pen round-trip (from a project)
+
+Uninstall: `systemctl --user disable --now hitl-gate`, then remove the
+unit and the four binaries. Sandbox containers are per-project
+(`stewart-<hash>`); when a project is deleted, `podman rm -f
+stewart-<hash>` and `podman image prune -f`.
+
 ## Status
 
 - [x] workspace + protocol + grammar + pen (E2E in the dev container)
 - [x] hitl-gate (daemon, CLI; E2E on a private session bus)
 - [x] sandbox + local/root tiers in agent-shell (E2E on a private session bus)
+- [x] install + verify (release workflow + this section; no installer in the repo)
 - [ ] sandbox tier E2E on the host (no podman in the dev container)
 - [ ] future pi extension: TUI for hitl requests (the shell is wired via settings.json)
-- [ ] install.sh / uninstall.sh / verify.sh + the settings contract
 
 Open: pi-durable "approve later" (async tool results — a harness feature),
 image GC for deleted projects (manual prune; live projects prune on
