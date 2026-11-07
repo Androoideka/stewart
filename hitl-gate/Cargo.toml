@@ -1,0 +1,25 @@
+[package]
+name = "hitl-gate"
+description = "Human-in-the-loop approval gate for the agent sandbox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hitl-gate"
+path = "src/bin/hitl-gate.rs"
+
+[[bin]]
+name = "elevated-askpass"
+path = "src/bin/elevated-askpass.rs"
+
+[[bin]]
+name = "elevated"
+path = "src/bin/elevated.rs"
+
+[dependencies]
+zbus = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+elevation-protocol = { path = "../elevation-protocol" }

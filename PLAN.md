@@ -1,171 +1,183 @@
 # PLAN — the Rust build
 
-Work plan for the Rust side. Design lives in DESIGN.md; this file is what
+The work plan for the Rust side. Design is in DESIGN.md; this file is what
 to build, in what order, and what's still open.
 
 > **Surface change (settled by the human):** the agent's action surface is
-> ONE shell, not three tools. The shell mimics bash exactly as the harness
-> expects (`agent-shell -c <command>`, cwd = the project) and the privilege
+> one shell, not three tools. The shell mimics bash exactly as the harness
+> expects (`agent-shell -c <command>`, cwd = project), and the privilege
 > tier is an optional command prefix, sudo-style. DESIGN.md and README.md
-> still describe the old three-tool surface in places — the sections are
+> still describe the old three-tool surface in places — those sections are
 > flagged STALE there. This file supersedes the previous revision.
 
 ## Settled decisions
 
-- One repo, one Rust workspace, two projects (+ a shared protocol crate):
-  - **agent-shell** — the shell: tier router + fence + sandbox + elevation
-    client, all in-process. Replaces the bash agent-shell and absorbs
+- One repo, one Rust workspace, three crates:
+  - **agent-shell** — the shell: tier router + pen + sandbox + elevation,
+    all in-process. Replaces the bash agent-shell and absorbs
     sandbox-runner and the old elevation-waiter.
-  - **gate** — the human-in-the-loop service: daemon + `elevated` CLI +
-    `elevated-askpass`. Receives what needs approval, asks the human
-    (desktop notification first), and exposes pending approvals to other
-    surfaces (pi TUI extension, someday a phone app). Delivers sudo
-    passwords to the asker via askpass.
-- **The four tiers** (prefix grammar; names other than `sudo` are not
-  final — open item 1):
+  - **hitl-gate** — the human-in-the-loop service: daemon + `elevated` CLI
+    + `elevated-askpass`. Receives what needs approval, asks the human
+    (desktop notification first), exposes pending approvals to other
+    surfaces (pi TUI extension, phone app someday).
+  - **elevation-protocol** — the shared D-Bus contract (definitions +
+    client helpers). The only seam between the projects.
+- Repo name: undecided (the directory is `agent-sandbox` until it's
+  chosen). The two project names are settled: `agent-shell`, `hitl-gate`.
+- **The four tiers** (prefix grammar; `pen` and `sandbox` settled by the
+  human, `user` is the recommendation pending veto):
 
   | Command | Tier | Control |
   |---|---|---|
-  | `<cmd>` (bare) | **fence**: bwrap — host ro, project rw at its real path, no network, $HOME//root masked | the fence (no approval) |
-  | `sandbox <cmd>` | the project's provisioned container (podman exec, frozen image) | the approved image (approval happens at provisioning, not per call) |
-  | `user <cmd>` | host, current user, no fence | the human (the gate) |
-  | `sudo <cmd>` | host, root, via `sudo -A` + askpass | the human (the gate) + askpass |
+  | `<cmd>` (bare) | **pen**: bwrap — host ro, project rw at real path, no network, $HOME//root masked | the pen (no approval) |
+  | `sandbox <cmd>` | the project's provisioned container (podman exec, frozen image) | the approved image (approval at provisioning, not per call) |
+  | `user [--reason <text>] [--] <cmd>` | host, current user, no pen | the human (the gate) |
+  | `sudo [--reason <text>] [--] <cmd>` | host, root, via `sudo -A` + askpass | the human (the gate) + the local sudo prompt |
 
+  `--reason` is optional (settled: keep for now, revisit in usage).
+  `user`/`sudo` parse only `--reason` and `--`; any other option is a
+  grammar error (the tier is the privilege). In the pen and sandbox tiers
+  the rest of the string is opaque.
+- **The sudo flow (settled by the human, two-step, folded):** the
+  notification is the approval. When the human approves a sudo request
+  (notification, TUI, or CLI — including from the phone), the command
+  starts and sudo's PAM stack runs: YubiKey presence (touch), then
+  `elevated-askpass` shows a `kdialog --password` dialog with the prompt
+  and hands the entered PIN to sudo. The human who is approving is
+  presumed present to touch the key and type the PIN. Headless: the sudo
+  tier is unusable (accepted) — askpass fails with a clear error; the
+  user tier is unaffected.
 - Harness-agnostic: any harness that starts `shell -c <command>` in the
-  project cwd gets the same surface. pi wires it via `shellPath`
-  (settings.json contract unchanged: shellPath + defaultTools + the
-  extension). The extension registers **no tools** — its only job is the
-  TUI approve/deny surface (poll `elevated list --json`, call `resolve`).
-- The D-Bus interface is the only seam between the projects. A shared
-  `protocol` crate holds the definitions + client helpers.
+  project cwd gets the same surface. Verified against pi's source
+  (`packages/coding-agent/src/core/tools/bash.ts`): the spawn is exactly
+  `spawn(shellPath, ["-c", command], { cwd, detached, env, stdio:
+  [ignore, pipe, pipe] })`; abort/timeout = SIGKILL to the process group
+  (agent-shell is the group leader, so children die with it and the D-Bus
+  connection closes); the tool timeout is optional with no default
+  (DESIGN.md's "mandatory tool timeout" is stale — a pending approval can
+  block indefinitely until the human decides or the caller dies).
 - The gate is a user service on the session bus (linger); no policy file.
-- `elevated-askpass` is a gate client: sudo spawns it, it fetches the
-  password from the gate over D-Bus, prints it to stdout. The password
-  never touches agent-shell or the agent.
+- Caller-death cancellation: the gate watches `NameOwnerChange` (new
+  owner empty) on the caller's unique bus name — not `NameLost`, which
+  only fires for well-known names.
+- `elevated-askpass` is a gate client: sudo spawns it, it shows the prompt
+  (kdialog; display self-discovered — sudo's env_reset strips DISPLAY),
+  prints the password to stdout. The password never touches agent-shell
+  or the agent.
 - sudo elevation is local-only (the user's PAM stack is YubiKey presence
   + PIN): askpass carries the PIN, the key must be physically present;
   phone approval covers non-sudo commands only. That is the design, not a
   limitation.
+- D-Bus name: `org.agentsandbox.elevation` (renamed from
+  `org.pi.bolt.elevation` — "pi" didn't belong in a harness-agnostic seam).
+  One constant in the protocol crate.
 
 ## What changed vs. the old design (for the doc rewrite)
 
-- Old: three harness tools — `bash` (fence), `sandbox` (extension),
-  `elevated-bash` (extension, params {command, sudo, reason}).
-- New: one shell, four tiers by prefix. The extension's tool registrations
-  are deleted; the `reason` tool parameter has no home yet (open item 2).
-- The old plan's `elevated --reason "…" [--sudo] <cmd>` prefix is replaced
-  by the `user` / `sudo` split.
-- STALE in DESIGN.md: "The tool surface" (three-tool table + wiring),
-  "Component map" (tool edges), the `elevated-bash` references in the
-  elevation and failure-mode sections, "System prompt" section.
-- STALE in README.md: "Tool surface" table, provisioning flow step 3
-  (the `elevated-bash {…}` invocation), troubleshooting tool names.
-- Unchanged and still accurate: the fence policy, the container/provisioning
-  model, the gate model + D-Bus interface + CLI surface, security notes
-  (modulo tool names).
+- The agent gets **one** shell, not three tools. The harness registers
+  `agent-shell` as `shellPath`; no sandbox / elevated-bash tool
+  registrations exist anymore.
+- **Tier selection is a command prefix** (`user`, `sudo`, `sandbox`),
+  parsed by a strict grammar. The grammar rejects options that look like
+  tier options in the pen/sandbox tiers: `foo --reason bar` is a command,
+  `sudo -u root x` is a grammar error.
+- **The elevation client moves into agent-shell.** No waiter binary:
+  request → wait → execute is one in-process code path. The harness's
+  SIGKILL of the shell's process group cancels the wait, and the gate
+  cancels the request on the bus disconnect.
+- **The gate daemon owns all human surfaces.** Desktop notification on
+  request; the TUI extension and `elevated` CLI resolve via D-Bus.
+- **The askpass bridge is folded into the sudo flow.** Approving a sudo
+  request starts the command; the local sudo prompt (askpass → kdialog)
+  is the second step of the same interaction.
+- The pen keeps the same fence semantics as the tested bash fence
+  (mountinfo-derived ro-binds, fuse/`/dev`/`/tmp`/`/run` masking, $HOME
+  and /root masked, unbounded stderr, trailer on fence-caused failure).
+  Pen trailer: `…require user or sudo`.
 
 ## Workspace layout
 
-    Cargo.toml        workspace: protocol, agent-shell, gate
-    protocol/         lib: org.pi.bolt.elevation definitions + D-Bus client helpers
-    agent-shell/      bin: router (strict prefix grammar) + fence + sandbox + elevation module
-    gate/             bin: elevation-gate (daemon), elevated (CLI), elevated-askpass
-                      (existing scaffold; its doc comments are the spec)
+    Cargo.toml           workspace: elevation-protocol, agent-shell, hitl-gate
+    elevation-protocol/  lib: org.agentsandbox.elevation definitions + client helpers
+    agent-shell/         bin: router (strict prefix grammar) + pen + sandbox + elevation
+    hitl-gate/           bin: hitl-gate (daemon), elevated (CLI), elevated-askpass
+    systemd/             hitl-gate.service (user unit)
+    pi/                  the extension (TS) + pi settings
 
-Binaries (all → ~/.local/bin): agent-shell, elevation-gate, elevated,
+Binaries (all → ~/.local/bin): agent-shell, hitl-gate, elevated,
 elevated-askpass.
 
 ## Phases
 
-### 1. Workspace + protocol
-- Cargo workspace at the repo root; the existing gate/ scaffold becomes a member.
-- D-Bus stack: zbus (pure Rust, no libdbus; toolchain confirmed in the dev
-  container — rust 1.99 via rustup, gcc via fetch, network up).
-- protocol crate: Request, Resolved signal, List, Resolve, plus
-  **RequestAuth** (the askpass delivery method; same pending →
-  provided|cancelled semantics as approvals).
-- Request signature: (command, sudo, reason) — `reason`'s source on the
-  new surface is open item 2; the interface keeps the field for now.
+### 1. Workspace + protocol + grammar + pen   [DONE]
+- Cargo workspace at the repo root; the gate scaffold is a member
+  (renamed hitl-gate; vendoring config removed).
+- D-Bus stack: zbus (pure Rust, no libdbus).
+- protocol crate: Request, Resolved signal, List, Resolve. (RequestAuth
+  dropped — the folded askpass flow replaces it.)
+- agent-shell: the strict-grammar router (fixture-tested) and the pen —
+  a port of the bash fence (mountinfo parse + octal unescape, bwrap argv,
+  trailer, AGENT_SANDBOX_DEBUG_LOG). E2E-verified in the dev container
+  (bwrap 0.13.1 works there).
+- E2E found a latent bug in the **bash fence too**: podman bind-mounts
+  single files as their own mounts (/dev/null, /run/.containerenv), and
+  `--tmpfs` on a file mount point makes bwrap fail. Fixed in both fences:
+  non-directory mount points get `--remount-ro` (the mount is then hidden
+  by the parent tmpfs mask — file invisible, writes contained in the
+  pen's own tmpfs). Also added DNS-failure patterns (curl/python) to the
+  trailer heuristics in both.
 
-### 2. gate project
-- elevation-gate daemon: owns the bus name; in-memory pending + bounded
-  history; cancels a request when its caller's connection dies; desktop
-  notification on Request; the user unit is already in the repo.
+### 2. hitl-gate project
+- hitl-gate daemon: owns the bus name; in-memory pending + bounded
+  history; cancels a request when its caller's connection dies
+  (NameOwnerChange on the unique name); desktop notification on Request
+  (Notify + ActionActivated via the freedesktop notifications interface).
 - elevated CLI: `list [--json]`, `resolve <id> approve|deny --reason` —
   the phone-safe surface, and the extension's interface.
-- elevated-askpass: argv[1] = prompt → RequestAuth → stdout;
-  non-zero exit on cancel so sudo fails cleanly. The gate's UI stays
-  neutral ("authentication required" + the prompt, not "enter your
-  password").
+- elevated-askpass: prompt → kdialog --password (display self-discovered;
+  headless → clear error, non-zero exit so sudo fails cleanly).
 - Tests: state machine, caller-death cancellation, history bound,
-  interface contract.
+  interface contract (private session bus in the dev container).
 
-### 3. agent-shell project
-- Router: strict-grammar parse of the command string (no eval, no
-  word-splitting hazards): trim leading whitespace, first token selects
-  the tier (`sandbox` | `user` | `sudo` | anything else = fence). The
-  tier applies to the whole string — one privilege level per tool call.
-  Malformed input (e.g. `sudo -u …`) returns a grammar error the model
-  self-corrects.
-- Fence module: port of the bash fence — mountinfo parse + octal
-  unescape, bwrap argv, trailer, AGENT_SANDBOX_DEBUG_LOG. Rust removes
-  the quoting class of bugs (String → Vec<String> → exec, no shell layer).
-  Trailer wording re-teaches the grammar: "…require `user` or `sudo`".
+### 3. agent-shell: sandbox + elevation tiers
 - Sandbox module: port of sandbox-runner (podman launch + streaming).
-- Elevation module: the old waiter — Request → block on Resolved →
-  execute directly (user tier) or via `sudo -A` with
-  SUDO_ASKPASS=elevated-askpass (sudo tier); exit contract 0/N/3/4;
-  watch the gate's bus name.
-- Tests: grammar fixtures; fence argv against fixture mountinfo (weird
-  paths, spaces, newlines); trailer on every exit code.
+  Untestable in the dev container (no podman) — E2E on the host.
+- Elevation module: Request → block on Resolved → execute directly
+  (user tier) or via `sudo -A` with SUDO_ASKPASS=elevated-askpass
+  (sudo tier); exit contract 0/N/3/4; watch the gate's bus name.
 - Deletions: bin/agent-shell (bash), bin/sandbox-runner (bash).
 
 ### 4. Extension (TS)
 - Drop the sandbox + elevated-bash tool registrations.
-- TUI approval: while an elevated call is in flight, poll
-  `elevated list --json`, render the pending request, on decision run
-  `elevated resolve`.
-- Open: what the pi extension API offers for TUI prompt/confirm —
-  investigate before writing this.
+- TUI approval: on tool_execution_start for a bash call whose command
+  parses to the user/sudo tier, poll `elevated list --json`, match the
+  pending request by command string, `ctx.ui.confirm(...)`,
+  `elevated resolve`. Verified: event handlers get the full
+  ExtensionContext (ui.confirm/select/input/notify, hasUI guard).
 
 ### 5. Install / uninstall / verify + docs
-- install.sh: `cargo build --release` (rust toolchain as a prerequisite),
-  install the four binaries, the user unit. Drop the
-  AGENT_SANDBOX_GATE_REPO release dance — the gate is first-party now.
-- uninstall.sh: the binary loop already covers the names.
-- verify.sh: gate checks (already --user) + elevation client contract
-  (grammar errors, rc 3/4 semantics) + fence end-to-end (ro/rw, no
-  network, $HOME masking, trailer) + tier routing (each prefix reaches
-  the right backend).
-- Docs: rewrite the STALE sections listed above; README leads with the
-  one-shell surface.
+- Rewrite install.sh / uninstall.sh / verify.sh for the four binaries +
+  hitl-gate.service (the trust-by-path step stays; it applies to all of
+  them).
+- Rewrite DESIGN.md / README.md for the one-shell surface (flagged STALE
+  there); retire the old bash fence.
 
 ## Session scoping
 
-Phases 1–3: the Rust session (dev container: rust 1.99 via rustup in
-~/.cargo/bin — already first on the container's default PATH; gcc 16.2;
-network up; no root, but `fetch <pkg>` via host-bash installs Arch
-packages into the container without approval). Phase 4: the extension
-session. Phase 5: integration, last.
+- S1: this plan.
+- S2: phase 1 (workspace, protocol, grammar, pen).
+- S3: phase 2 (hitl-gate project).
+- S4: phase 3 (sandbox + elevation in agent-shell; host E2E).
+- S5: phase 4 (extension) + phase 5 (install/uninstall/verify, docs).
 
 ## Open items
 
-1. **Tier names**: `user` for the unfenced-host tier, `sandbox` for the
-   container tier — confirm. (`sudo` is fixed: the trained word.)
-2. **Reason**: the old surface had a `reason` tool parameter shown in the
-   notification. On the command-string surface: optional
-   `user|sudo --reason "…" <cmd>` flag, or drop it (the exact command is
-   the review)? Affects the notification UI; the D-Bus field stays either
-   way.
-3. **sudo subcommand flags** (`sudo -u`, `-E`, …): reject with a grammar
-   error (leaning: yes — the tier IS the privilege; the error teaches the
-   grammar) or support a subset?
-4. **sandbox-provision**: keep as bash (not on the agent's tool surface —
-   a host-side helper invoked by an approved command) or port to Rust?
-   Leaning: keep for v1.
-5. **Confidential dirs**: the fence masks $HOME and /root (hardcoded,
+1. **Repo name**: undecided (the directory is agent-sandbox until it is).
+4. **Hygiene**: rustfmt/clippy are not installed for the toolchain and
+   cannot be fetched (no network in the container; `fetch` is Arch
+   packages only). Code is hand-formatted, zero warnings. Install the
+   components on the host when convenient.
+2. **`user` tier name**: recommended, pending the human's veto.
+3. **Confidential dirs**: the pen masks $HOME and /root (hardcoded,
    verified on this host). Generalize to a configurable list later?
    v1: keep hardcoded.
-6. **D-Bus name**: `org.pi.bolt.elevation` bakes "pi" into a now
-   harness-agnostic seam — keep (it's the owner's namespace) or rename?
-7. **gate/.cargo/config.toml** (vendoring): remnant — remove.

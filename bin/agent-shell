@@ -72,6 +72,14 @@ while read -r -a F; do
   SEEN["$MP"]=1
   MP_COUNT=$((MP_COUNT + 1))
 
+  # File/device mount points (podman bind-mounts /dev/null,
+  # /run/.containerenv, etc. as separate mounts): a directory bind or a
+  # tmpfs mask cannot cover them — remount them read-only instead.
+  if [[ ! -d "$MP" ]]; then
+    BWRAP+=(--remount-ro "$MP")
+    continue
+  fi
+
   if [[ "$MP" == "/" ]]; then
     continue
   elif [[ "$MP" == "/dev" ]]; then
@@ -136,7 +144,7 @@ fi
 
 # Fence-caused failure trailer: matched on the stderr pattern regardless of
 # exit code (a mid-chain permission failure can end with rc 0).
-FENCE_PATTERNS='Read-only file system|Permission denied|Operation not permitted|Network is unreachable|Seccomp|AppArmor'
+FENCE_PATTERNS='Read-only file system|Permission denied|Operation not permitted|Network is unreachable|Could not resolve host|Temporary failure in name resolution|Failed to connect|Seccomp|AppArmor'
 if grep -qE "$FENCE_PATTERNS" "$ERR_FILE" || [[ $RC -eq 126 ]]; then
   if [[ $RC -eq 0 ]]; then
     echo "[sandbox] exit 0; an earlier command in the chain hit a permission error; later commands may not have run." >&2

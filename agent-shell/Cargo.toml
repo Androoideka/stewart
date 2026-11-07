@@ -1,0 +1,10 @@
+[package]
+name = "agent-shell"
+description = "The agent's shell: one bash-shaped surface, four privilege tiers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+elevation-protocol = { path = "../elevation-protocol" }
+anyhow = { workspace = true }
