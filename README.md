@@ -74,17 +74,38 @@ image is a re-provision.
 
 `hitl-gate` is a user systemd service on the session bus
 (`org.hitl.elevation`, path `/elevation` — provisional name, one constant
-in the protocol crate). It holds pending requests in memory + a bounded
-history (100), expires undecided requests after a 10-minute TTL (zbus 5
-does not expose the caller's bus name, so TTL instead of caller-death
-cancellation), and never runs agent commands. The session bus is the
-per-user boundary (/run/user/UID is 0700); no policy file.
+in the protocol crate). It is a consent layer, not an enforcement layer:
+it registers a described action, shows it to the human, records the
+decision, and never runs anything. The binding between what was described
+and what happens is the caller's responsibility — for agent-shell it is
+structural (the approved command string is executed verbatim).
+
+The interface (in the protocol crate):
+
+    Request(summary, detail) -> id     summary: one-liner for the human
+                                       detail:  full text of the request
+    List() -> entries                  id, summary, age, status
+    Resolve(id, approve|deny, reason)
+    Resolved(id, decision, reason)     signal
+
+The caller composes the message — agent-shell: summary = the --reason if
+given, else the command truncated; detail = the full command. How a
+request is presented (notification title, body, urgency, timeout) is the
+gate's policy, not the caller's.
+
+It holds pending requests in memory + a bounded history (100), expires
+undecided requests after a 10-minute TTL (zbus 5 does not expose the
+caller's bus name, so TTL instead of caller-death cancellation). The
+session bus is the per-user boundary (/run/user/UID is 0700); no policy
+file.
 
 The local/root tiers of agent-shell register the request, block on the
 `Resolved` signal (no timeout), and watch the gate's bus name. On approval
 the local tier runs the command as the user (no pen — the approval is the
 control); the root tier runs it via `SUDO_ASKPASS=elevated-askpass sudo -A`
-(kdialog prompt; the password never touches the shell). Exit contract:
+(kdialog prompt; the password never touches the shell). Two prompts by
+design: the gate asks "is this action OK?", sudo asks "prove you are the
+admin" — consent and authentication are separate decisions. Exit contract:
 `0`/`N` approved · `3` denied · `4` cancelled / gate unavailable.
 
 An approved command can do anything a user (or root) command can —

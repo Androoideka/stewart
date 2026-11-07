@@ -26,18 +26,16 @@ const HISTORY_LIMIT: usize = 100;
 #[derive(Clone, Debug)]
 pub struct Pending {
     pub id: String,
-    pub command: String,
-    pub root: bool,
-    pub reason: String,
+    pub summary: String,
+    pub detail: String,
     pub created: Instant,
 }
 
 #[derive(Clone, Debug)]
 pub struct HistoryEntry {
     pub id: String,
-    pub command: String,
-    pub root: bool,
-    pub request_reason: String,
+    pub summary: String,
+    pub detail: String,
     pub decision: Decision,
     pub resolve_reason: String,
     pub resolved: Instant,
@@ -60,8 +58,7 @@ impl GateState {
     fn pending_entry(&self, p: &Pending) -> RequestEntry {
         RequestEntry {
             id: p.id.clone(),
-            command: p.command.clone(),
-            root: p.root,
+            summary: p.summary.clone(),
             age_secs: p.created.elapsed().as_secs(),
             status: Status::Pending.as_str().to_string(),
         }
@@ -70,8 +67,7 @@ impl GateState {
     fn history_entry(&self, h: &HistoryEntry) -> RequestEntry {
         RequestEntry {
             id: h.id.clone(),
-            command: h.command.clone(),
-            root: h.root,
+            summary: h.summary.clone(),
             age_secs: h.resolved.elapsed().as_secs(),
             status: match h.decision {
                 Decision::Approve => Status::Approved,
@@ -102,9 +98,8 @@ impl GateState {
             0,
             HistoryEntry {
                 id: p.id.clone(),
-                command: p.command.clone(),
-                root: p.root,
-                request_reason: p.reason.clone(),
+                summary: p.summary.clone(),
+                detail: p.detail.clone(),
                 decision,
                 resolve_reason: reason.to_string(),
                 resolved: Instant::now(),
@@ -190,17 +185,17 @@ impl Gate {
 
     /// Best-effort desktop notification; headless (no daemon) is not an
     /// error.
-    async fn notify(&self, id: &str, command: &str, root: bool) {
+    async fn notify(&self, id: &str, summary: &str, detail: &str) {
         let Ok(proxy) = NotificationsProxy::builder(&self.connection).build().await else {
             return;
         };
-        let mut cmd = command.to_string();
-        if cmd.len() > 200 {
-            cmd.truncate(cmd.floor_char_boundary(200));
-            cmd.push('…');
+        let mut title = summary.to_string();
+        if title.len() > 80 {
+            title.truncate(title.floor_char_boundary(80));
+            title.push('…');
         }
-        let tier = if root { "root" } else { "local" };
-        let body = format!("{cmd}\n\n{tier} tier — resolve: elevated resolve {id} approve");
+        let text = if detail.is_empty() { summary } else { detail };
+        let body = format!("{text}\n\nresolve: elevated resolve {id} approve");
         let actions = vec![
             (
                 zbus::zvariant::Value::from("approve"),
@@ -209,10 +204,7 @@ impl Gate {
             (zbus::zvariant::Value::from("deny"), "Deny".to_string()),
         ];
         let hints: HashMap<String, zbus::zvariant::Value<'static>> = HashMap::new();
-        match proxy
-            .notify("Elevation request", &body, "", actions, hints, 0)
-            .await
-        {
+        match proxy.notify(&title, &body, "", actions, hints, 0).await {
             Ok(notification_id) => {
                 self.state
                     .lock()
@@ -228,12 +220,7 @@ impl Gate {
 
 #[zbus::interface(name = "org.hitl.elevation")]
 impl Gate {
-    async fn request(
-        &self,
-        command: String,
-        root: bool,
-        reason: String,
-    ) -> Result<String, zbus::fdo::Error> {
+    async fn request(&self, summary: String, detail: String) -> Result<String, zbus::fdo::Error> {
         // keep the queue fresh before adding
         let expired = self.state.lock().await.sweep_expired();
         for (id, _dec, r) in expired {
@@ -248,15 +235,14 @@ impl Gate {
                 id.clone(),
                 Pending {
                     id: id.clone(),
-                    command: command.clone(),
-                    root,
-                    reason: reason.clone(),
+                    summary: summary.clone(),
+                    detail: detail.clone(),
                     created: Instant::now(),
                 },
             );
             id
         };
-        self.notify(&id, &command, root).await;
+        self.notify(&id, &summary, &detail).await;
         Ok(id)
     }
 
@@ -392,9 +378,8 @@ mod tests {
             id.to_string(),
             Pending {
                 id: id.to_string(),
-                command: "ls".into(),
-                root: false,
-                reason: String::new(),
+                summary: "ls".into(),
+                detail: "ls".into(),
                 created: Instant::now() - age,
             },
         );
@@ -409,9 +394,8 @@ mod tests {
             "r0002".into(),
             Pending {
                 id: "r0002".into(),
-                command: "ls".into(),
-                root: false,
-                reason: String::new(),
+                summary: "ls".into(),
+                detail: "ls".into(),
                 created: Instant::now() - Duration::from_secs(11 * 60),
             },
         );
@@ -434,9 +418,8 @@ mod tests {
                 id.clone(),
                 Pending {
                     id: id.clone(),
-                    command: "ls".into(),
-                    root: false,
-                    reason: String::new(),
+                    summary: "ls".into(),
+                    detail: "ls".into(),
                     created: Instant::now(),
                 },
             );

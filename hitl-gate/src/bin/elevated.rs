@@ -79,19 +79,15 @@ fn print_table(entries: &[elevation_protocol::RequestEntry]) {
         println!("no requests");
         return;
     }
-    println!(
-        "{:<8} {:<10} {:<8} {:<5} COMMAND",
-        "ID", "STATUS", "AGE", "ROOT"
-    );
+    println!("{:<8} {:<10} {:<8} SUMMARY", "ID", "STATUS", "AGE");
     for e in entries {
         let age = format_age(e.age_secs);
         println!(
-            "{:<8} {:<10} {:<8} {:<5} {}",
+            "{:<8} {:<10} {:<8} {}",
             e.id,
             e.status,
             age,
-            if e.root { "yes" } else { "-" },
-            truncate(&e.command, 80)
+            truncate(&e.summary, 80)
         );
     }
 }

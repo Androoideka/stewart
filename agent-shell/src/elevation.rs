@@ -16,7 +16,12 @@ pub async fn run(command: &str, root: bool, reason: &str, positional: &[String])
             return ExitCode::from(4);
         }
     };
-    let id = match client.request(command, root, reason).await {
+    let summary = if reason.is_empty() {
+        truncate_chars(command, 80)
+    } else {
+        reason.to_string()
+    };
+    let id = match client.request(&summary, command).await {
         Ok(id) => id,
         Err(e) => {
             eprintln!("agent-shell: {e:#}");
@@ -77,6 +82,17 @@ async fn gate_disappeared(conn: &zbus::Connection) {
         if args.name.as_str() == BUS_NAME && args.new_owner.is_none() {
             return;
         }
+    }
+}
+
+/// One-liner for the gate's notification (char-bounded truncation).
+fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let mut t: String = s.chars().take(max - 1).collect();
+        t.push('…');
+        t
     }
 }
 

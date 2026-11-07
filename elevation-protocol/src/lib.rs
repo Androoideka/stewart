@@ -68,9 +68,8 @@ impl Status {
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct RequestEntry {
     pub id: String,
-    pub command: String,
-    pub root: bool,
-    /// Seconds since the request was registered.
+    pub summary: String,
+    /// Seconds since the request was registered (or resolved).
     pub age_secs: u64,
     pub status: String,
 }
@@ -96,7 +95,10 @@ pub struct Resolution {
 pub trait Elevation {
     /// Register a request; returns the id. Pending requests expire after
     /// the gate's TTL as `cancelled`.
-    async fn request(&self, command: &str, root: bool, reason: &str) -> zbus::Result<String>;
+    ///
+    /// `summary` is the one-liner shown to the human; `detail` is the full
+    /// text of what was requested. Presentation is the gate's policy.
+    async fn request(&self, summary: &str, detail: &str) -> zbus::Result<String>;
 
     async fn list(&self) -> zbus::Result<Vec<RequestEntry>>;
 
@@ -132,8 +134,8 @@ impl Client {
             .map_err(|e| anyhow::anyhow!("elevation gate unavailable on the session bus: {e}"))
     }
 
-    pub async fn request(&self, command: &str, root: bool, reason: &str) -> anyhow::Result<String> {
-        Ok(self.proxy().await?.request(command, root, reason).await?)
+    pub async fn request(&self, summary: &str, detail: &str) -> anyhow::Result<String> {
+        Ok(self.proxy().await?.request(summary, detail).await?)
     }
 
     pub async fn list(&self) -> anyhow::Result<Vec<RequestEntry>> {
