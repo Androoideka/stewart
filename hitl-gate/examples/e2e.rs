@@ -1,8 +1,8 @@
 //! e2e — request a resolution and block until the gate resolves it.
 //!
 //! Run inside a session bus with the gate running; resolve from another
-//! process (elevated CLI) while this blocks.
-use elevation_protocol::Client;
+//! process (hitl CLI) while this blocks.
+use hitl_protocol::Client;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

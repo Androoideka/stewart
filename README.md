@@ -1,11 +1,11 @@
 # agent-sandbox
 
-The sandboxing + host-elevation layer for the agent on this host (CachyOS,
+The sandboxing + host-approval layer for the agent on this host (CachyOS,
 KDE Plasma, rootless podman). One Rust workspace, three crates:
 
-- **agent-shell** — the shell: tier router + pen + sandbox + elevation, all in-process
-- **hitl-gate** — the approval gate: daemon + `elevated` CLI + `elevated-askpass`
-- **elevation-protocol** — the shared D-Bus contract
+- **agent-shell** — the shell: tier router + pen + sandbox + approval flow, all in-process
+- **hitl-gate** — the approval gate: daemon + `hitl` CLI
+- **hitl-protocol** — the shared D-Bus contract
 
 ## The shell surface
 
@@ -61,7 +61,7 @@ Provisioning flow (the only way the environment changes):
    /deps/node_modules node_modules`).
 3. The agent requests: `local --reason "…" sandbox-provision
    .sandbox/Containerfile`. The human reads the Containerfile and decides
-   (desktop notification or the `elevated` CLI).
+   (desktop notification or the `hitl` CLI).
 4. On approval, `sandbox-provision` builds the image (`podman build --net
    slirp4netns`, the file as-is) and creates the container.
 
@@ -102,7 +102,7 @@ file.
 The local/root tiers of agent-shell register the request, block on the
 `Resolved` signal (no timeout), and watch the gate's bus name. On approval
 the local tier runs the command as the user (no pen — the approval is the
-control); the root tier runs it via `SUDO_ASKPASS=elevated-askpass sudo -A`
+control); the root tier runs it via `SUDO_ASKPASS=sudo-askpass sudo -A`
 (kdialog prompt; the password never touches the shell). Two prompts by
 design: the gate asks "is this action OK?", sudo asks "prove you are the
 admin" — consent and authentication are separate decisions. Exit contract:
@@ -115,9 +115,8 @@ command is what was approved.
 
 The human's surface:
 
-    elevated list [--json]
-    elevated resolve <id> approve|deny [--reason <text>]
-    elevated history [--json]
+    hitl list [--json]
+    hitl resolve <id> approve|deny [--reason <text>]
 
 Resolution can come from the notification's action buttons or the CLI —
 same D-Bus method. Headless: the gate logs and continues; the CLI is the
@@ -132,14 +131,14 @@ count 10,000); on init a local identity is set.
 ## Layout
 
     Cargo.toml           workspace
-    elevation-protocol/  the D-Bus contract + client
-    agent-shell/         the shell (router, pen, sandbox, elevation)
-    hitl-gate/           the gate (daemon, elevated CLI, elevated-askpass)
+    hitl-protocol/       the D-Bus contract + client
+    agent-shell/         the shell (router, pen, sandbox, approval, sudo-askpass)
+    hitl-gate/           the gate (daemon, hitl CLI)
     systemd/             hitl-gate.service (user unit)
     pi/                  the extension (TS) + pi settings
     bin/                 pishi (launcher), sandbox-provision (host-side)
 
-Binaries (→ ~/.local/bin): agent-shell, hitl-gate, elevated, elevated-askpass.
+Binaries (→ ~/.local/bin): agent-shell, hitl-gate, hitl, sudo-askpass.
 
 ## Security notes
 
@@ -156,7 +155,7 @@ Binaries (→ ~/.local/bin): agent-shell, hitl-gate, elevated, elevated-askpass.
 
 - [x] workspace + protocol + grammar + pen (E2E in the dev container)
 - [x] hitl-gate (daemon, CLI, askpass; E2E on a private session bus)
-- [x] sandbox + elevation tiers in agent-shell (E2E on a private session bus)
+- [x] sandbox + local/root tiers in agent-shell (E2E on a private session bus)
 - [ ] sandbox tier E2E on the host (no podman in the dev container)
 - [ ] the pi extension: TUI approval (the old tool registrations go)
 - [ ] install.sh / uninstall.sh / verify.sh + the settings contract

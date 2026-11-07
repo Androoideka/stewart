@@ -1,5 +1,5 @@
 [Unit]
-Description=Agent shell elevation gate (human-in-the-loop D-Bus service)
+Description=Agent approval gate (human-in-the-loop D-Bus service)
 
 [Service]
 Type=simple

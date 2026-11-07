@@ -13,7 +13,7 @@ fn main() -> ExitCode {
     let x11 = std::env::var("DISPLAY").is_ok();
     if !wayland && !x11 {
         eprintln!(
-            "elevated-askpass: no display found (WAYLAND_DISPLAY and DISPLAY unset) — \
+            "sudo-askpass: no display found (WAYLAND_DISPLAY and DISPLAY unset) — \
              cannot prompt for a password; headless systems cannot use the root tier"
         );
         return ExitCode::FAILURE;
@@ -22,22 +22,11 @@ fn main() -> ExitCode {
     for (tool, args) in [
         (
             "kdialog",
-            vec![
-                "--password",
-                "--title",
-                "Elevation — root",
-                "--label",
-                prompt.as_str(),
-            ],
+            vec!["--password", "--title", "sudo", "--label", prompt.as_str()],
         ),
         (
             "zenity",
-            vec![
-                "--password",
-                "--title=Elevation — root",
-                "--text",
-                prompt.as_str(),
-            ],
+            vec!["--password", "--title=sudo", "--text", prompt.as_str()],
         ),
     ] {
         let Ok(out) = Command::new(tool).args(&args).output() else {
@@ -51,21 +40,18 @@ fn main() -> ExitCode {
             }
             // kdialog: 10 = cancel; zenity: 1 = cancel
             Some(10) | Some(1) => {
-                eprintln!("elevated-askpass: prompt cancelled");
+                eprintln!("sudo-askpass: prompt cancelled");
                 return ExitCode::FAILURE;
             }
             _ => {
-                eprintln!(
-                    "elevated-askpass: {tool} failed (exit {:?})",
-                    out.status.code()
-                );
+                eprintln!("sudo-askpass: {tool} failed (exit {:?})", out.status.code());
                 return ExitCode::FAILURE;
             }
         }
     }
 
     eprintln!(
-        "elevated-askpass: no dialog tool available (kdialog, zenity) — \
+        "sudo-askpass: no dialog tool available (kdialog, zenity) — \
          cannot prompt for a password"
     );
     ExitCode::FAILURE

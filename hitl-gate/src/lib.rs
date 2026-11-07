@@ -1,5 +1,5 @@
 //! The human-in-the-loop approval gate: daemon (session-bus service),
-//! `elevated` CLI, `elevated-askpass`.
+//! `hitl` CLI.
 //!
 //! Pending requests expire after PENDING_TTL (10 min) instead of being
 //! cancelled on caller death: zbus 5 does not expose the caller's unique
@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use elevation_protocol::{Decision, RequestEntry, Status};
 use futures_util::StreamExt;
+use hitl_protocol::{Decision, RequestEntry, Status};
 use std::collections::HashMap;
 use tokio::sync::Mutex;
 
@@ -195,7 +195,7 @@ impl Gate {
             title.push('…');
         }
         let text = if detail.is_empty() { summary } else { detail };
-        let body = format!("{text}\n\nresolve: elevated resolve {id} approve");
+        let body = format!("{text}\n\nresolve: hitl resolve {id} approve");
         let actions = vec![
             (
                 zbus::zvariant::Value::from("approve"),

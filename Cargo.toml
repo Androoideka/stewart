@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["elevation-protocol", "agent-shell", "hitl-gate"]
+members = ["hitl-protocol", "agent-shell", "hitl-gate"]
 
 [workspace.package]
 version = "0.1.0"

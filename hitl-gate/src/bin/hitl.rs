@@ -1,14 +1,14 @@
 //! The human's CLI for the gate:
 //!
-//!   elevated list [--json]
-//!   elevated resolve <id> approve|deny [--reason <text>]
+//!   hitl list [--json]
+//!   hitl resolve <id> approve|deny [--reason <text>]
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use elevation_protocol::{Client, Decision};
+use hitl_protocol::{Client, Decision};
 
 #[derive(Parser)]
-#[command(name = "elevated", about = "Approve or deny agent elevation requests")]
+#[command(name = "hitl", about = "List and resolve requests at the hitl gate")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -24,7 +24,7 @@ enum Cmd {
     },
     /// Approve or deny a pending request
     Resolve {
-        /// Request id (from `elevated list`)
+        /// Request id (from `hitl list`)
         id: String,
         /// approve or deny
         decision: String,
@@ -68,13 +68,13 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("elevated: {e:#}");
+            eprintln!("hitl: {e:#}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn print_table(entries: &[elevation_protocol::RequestEntry]) {
+fn print_table(entries: &[hitl_protocol::RequestEntry]) {
     if entries.is_empty() {
         println!("no requests");
         return;

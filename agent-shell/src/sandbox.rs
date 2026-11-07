@@ -60,7 +60,7 @@ pub fn run(project: &Path, command: &str) -> ExitCode {
             );
             eprintln!("     dep dirs into the project (ln -s /deps/node_modules node_modules, …)");
             eprintln!(
-                "  2. request elevation: local --reason \"…\" sandbox-provision .sandbox/Containerfile"
+                "  2. request approval: local --reason \"…\" sandbox-provision .sandbox/Containerfile"
             );
             return ExitCode::from(1);
         }

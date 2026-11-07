@@ -10,18 +10,14 @@ name = "hitl-gate"
 path = "src/bin/hitl-gate.rs"
 
 [[bin]]
-name = "elevated-askpass"
-path = "src/bin/elevated-askpass.rs"
-
-[[bin]]
-name = "elevated"
-path = "src/bin/elevated.rs"
+name = "hitl"
+path = "src/bin/hitl.rs"
 
 [dependencies]
 zbus = { workspace = true }
 serde_json = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
-elevation-protocol = { path = "../elevation-protocol" }
+hitl-protocol = { path = "../hitl-protocol" }
 tokio = { workspace = true }
 futures-util = { workspace = true }

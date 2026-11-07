@@ -5,8 +5,8 @@
 
 use std::process::{Command, ExitCode};
 
-use elevation_protocol::{BUS_NAME, Client, Decision};
 use futures_util::StreamExt;
+use hitl_protocol::{BUS_NAME, Client, Decision};
 
 pub async fn run(command: &str, root: bool, reason: &str, positional: &[String]) -> ExitCode {
     let client = match Client::connect().await {
@@ -29,8 +29,8 @@ pub async fn run(command: &str, root: bool, reason: &str, positional: &[String])
         }
     };
     eprintln!(
-        "agent-shell: elevation request {id} registered — waiting for a human decision \
-         (elevated list · elevated resolve {id} approve)"
+        "agent-shell: request {id} registered — waiting for a human decision \
+         (hitl list · hitl resolve {id} approve)"
     );
 
     // Fail fast if the gate dies while we wait (the Resolved signal would
@@ -124,14 +124,14 @@ fn execute(command: &str, root: bool, positional: &[String]) -> ExitCode {
     }
 }
 
-/// elevated-askpass: next to this binary (cargo install), then PATH.
+/// sudo-askpass: next to this binary (cargo install), then PATH.
 fn find_askpass() -> String {
     let in_bin_dir = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("elevated-askpass")))
+        .and_then(|exe| exe.parent().map(|dir| dir.join("sudo-askpass")))
         .filter(|p| p.is_file());
     match in_bin_dir {
         Some(p) => p.to_string_lossy().to_string(),
-        None => "elevated-askpass".to_string(),
+        None => "sudo-askpass".to_string(),
     }
 }

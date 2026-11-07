@@ -1,4 +1,4 @@
-//! The shared D-Bus contract for the elevation gate (bus name, path,
+//! The shared D-Bus contract for the hitl gate (bus name, path,
 //! interface, client).
 
 use serde::{Deserialize, Serialize};
@@ -131,7 +131,7 @@ impl Client {
         ElevationProxy::builder(&self.connection)
             .build()
             .await
-            .map_err(|e| anyhow::anyhow!("elevation gate unavailable on the session bus: {e}"))
+            .map_err(|e| anyhow::anyhow!("hitl gate unavailable on the session bus: {e}"))
     }
 
     pub async fn request(&self, summary: &str, detail: &str) -> anyhow::Result<String> {
