@@ -120,6 +120,7 @@ command is what was approved.
 The human's surface:
 
     hitl list [--json]
+    hitl show <id>
     hitl approve <id> [--reason <text>]
     hitl deny <id> [--reason <text>]
 

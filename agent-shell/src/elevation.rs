@@ -36,9 +36,9 @@ pub async fn run(command: &str, root: bool, reason: &str, positional: &[String])
     // Fail fast if the gate dies while we wait (the Resolved signal would
     // never come).
     let conn = client.connection().clone();
-    let decision = tokio::select! {
+    let (decision, reason) = tokio::select! {
         res = client.wait_resolved(&id) => match res {
-            Ok(r) => r.decision,
+            Ok(r) => (r.decision, r.reason),
             Err(e) => {
                 eprintln!("agent-shell: {e:#}");
                 return ExitCode::from(4);
@@ -51,9 +51,18 @@ pub async fn run(command: &str, root: bool, reason: &str, positional: &[String])
     };
 
     match decision {
-        Decision::Approve => execute(command, root, positional),
+        Decision::Approve => {
+            if !reason.is_empty() {
+                eprintln!("agent-shell: approved — note: {reason}");
+            }
+            execute(command, root, positional)
+        }
         Decision::Deny => {
-            eprintln!("agent-shell: request {id} denied — the command did not run");
+            if reason.is_empty() {
+                eprintln!("agent-shell: request {id} denied — the command did not run");
+            } else {
+                eprintln!("agent-shell: request {id} denied — the command did not run. Note: {reason}");
+            }
             ExitCode::from(3)
         }
         Decision::Cancelled => {

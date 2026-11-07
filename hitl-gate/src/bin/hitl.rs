@@ -1,6 +1,7 @@
 //! The human's CLI for the gate:
 //!
 //!   hitl list [--json]
+//!   hitl show <id>
 //!   hitl approve <id> [--reason <text>]
 //!   hitl deny <id> [--reason <text>]
 use std::process::ExitCode;
@@ -22,6 +23,11 @@ enum Cmd {
         /// Machine-readable output
         #[arg(long)]
         json: bool,
+    },
+    /// Show one request in full (summary + detail); pending or recent history
+    Show {
+        /// Request id (from `hitl list`)
+        id: String,
     },
     /// Approve a pending request
     Approve {
@@ -57,6 +63,18 @@ fn main() -> ExitCode {
                     } else {
                         print_table(&entries);
                     }
+                }
+                Cmd::Show { id } => {
+                    let entries = client.list().await?;
+                    let e = entries
+                        .iter()
+                        .find(|e| e.id == *id)
+                        .ok_or_else(|| anyhow::anyhow!("no request {id} (pending or recent history)"))?;
+                    println!("id:      {}", e.id);
+                    println!("status:  {}", e.status);
+                    println!("age:     {}", format_age(e.age_secs));
+                    println!("summary: {}", e.summary);
+                    println!("detail:  {}", e.detail);
                 }
                 Cmd::Approve { id, reason } => {
                     resolve(&client, id, Decision::Approve, reason).await?;

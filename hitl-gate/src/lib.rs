@@ -58,6 +58,7 @@ impl GateState {
         RequestEntry {
             id: p.id.clone(),
             summary: p.summary.clone(),
+            detail: p.detail.clone(),
             age_secs: p.created.elapsed().as_secs(),
             status: Status::Pending.as_str().to_string(),
         }
@@ -67,6 +68,7 @@ impl GateState {
         RequestEntry {
             id: h.id.clone(),
             summary: h.summary.clone(),
+            detail: h.detail.clone(),
             age_secs: h.resolved.elapsed().as_secs(),
             status: match h.decision {
                 Decision::Approve => Status::Approved,
@@ -327,7 +329,9 @@ pub async fn action_monitor(
         } else {
             Decision::Deny
         };
-        let reason = format!("{} via desktop notification", decision.as_str());
+        // button clicks carry no human note; a note only exists when the
+        // human typed one via the CLI
+        let reason = String::new();
         {
             let mut s = state.lock().await;
             if s.take(&request_id, decision, &reason).is_none() {

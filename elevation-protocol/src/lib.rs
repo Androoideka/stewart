@@ -69,6 +69,8 @@ impl Status {
 pub struct RequestEntry {
     pub id: String,
     pub summary: String,
+    /// The full text of what was requested (the command).
+    pub detail: String,
     /// Seconds since the request was registered (or resolved).
     pub age_secs: u64,
     pub status: String,
