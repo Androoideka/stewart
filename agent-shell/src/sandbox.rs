@@ -1,10 +1,7 @@
-//! The sandbox tier: podman exec into the project's provisioned container.
-//!
-//! Container name = `agent-<sha256(realpath(project))[:12]>`. A missing
-//! container is recovered from the approved image (re-creation is not a new
-//! approval); a missing image fails with the provisioning flow.
-//!
-//! Debug: AGENT_SANDBOX_DEBUG_LOG appends the exact podman argv.
+//! The sandbox tier: podman exec into the project's provisioned container
+//! (agent-<sha256(realpath(project))[:12]>). A missing container is
+//! recovered from the approved image; a missing image fails with the
+//! provisioning flow. Debug: AGENT_SANDBOX_DEBUG_LOG appends the podman argv.
 
 use std::{
     io::Write,
@@ -56,7 +53,7 @@ pub fn run(project: &Path, command: &str) -> ExitCode {
             );
             eprintln!("     dep dirs into the project (ln -s /deps/node_modules node_modules, …)");
             eprintln!(
-                "  2. request elevation: user --reason \"…\" sandbox-provision .sandbox/Containerfile"
+                "  2. request elevation: local --reason \"…\" sandbox-provision .sandbox/Containerfile"
             );
             return ExitCode::from(1);
         }
@@ -68,8 +65,7 @@ pub fn run(project: &Path, command: &str) -> ExitCode {
             return ExitCode::from(PODMAN_MISSING);
         }
         // Must stay in sync with sandbox-provision's container creation.
-        // PID 1 idiom: trap TERM so podman stop is instant (plain sleep as
-        // PID 1 ignores it and pays the stop timeout), and sh wait reaps
+        // PID 1 idiom: trap TERM so podman stop is instant; sh wait reaps
         // orphans.
         let create = podman(&[
             "create",
@@ -144,7 +140,6 @@ fn podman_missing() -> ExitCode {
     ExitCode::from(PODMAN_MISSING)
 }
 
-/// sha256 of the project's real path, first 12 hex chars.
 fn project_hash(project: &Path) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -153,7 +148,7 @@ fn project_hash(project: &Path) -> String {
     digest.iter().take(6).map(|b| format!("{b:02x}")).collect()
 }
 
-/// `podman <kind> exists <name>` — true/false; None = podman missing.
+/// podman <kind> exists <name>; None = podman missing.
 fn podman_exists(kind: &str, name: &str) -> Option<bool> {
     let out = Command::new("podman")
         .args([kind, "exists", name])
@@ -174,8 +169,7 @@ fn is_running(name: &str) -> bool {
     String::from_utf8_lossy(&out.stdout).trim() == "true"
 }
 
-/// Run podman with stdout/stderr inherited; returns the exit code.
-/// None = podman itself failed to start (missing/broken).
+/// Run podman (stdout/stderr inherited); None = podman missing.
 fn podman(args: &[&str]) -> Option<i32> {
     if let Ok(log) = std::env::var("AGENT_SANDBOX_DEBUG_LOG")
         && !log.is_empty()

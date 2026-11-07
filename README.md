@@ -1,80 +1,150 @@
 # agent-sandbox
 
 The sandboxing + host-elevation layer for the agent on this host (CachyOS,
-KDE Plasma, rootless podman), per [DESIGN.md](DESIGN.md). The Rust
-workspace: `agent-shell` (the shell), `hitl-gate` (the gate + human CLI +
-askpass), `elevation-protocol` (the wire contract).
+KDE Plasma, rootless podman). One Rust workspace, three crates:
+
+- **agent-shell** — the shell: tier router + pen + sandbox + elevation, all in-process
+- **hitl-gate** — the approval gate: daemon + `elevated` CLI + `elevated-askpass`
+- **elevation-protocol** — the shared D-Bus contract
 
 ## The shell surface
 
-One tool — the harness's `bash`, with `shellPath` → `agent-shell`. The
-privilege tier is an optional command prefix:
+One tool — the harness's `bash`, with `shellPath` → `agent-shell`
+(`agent-shell -c <command>`, cwd = the project). The privilege tier is an
+optional command prefix:
 
 | Command | Tier | Control |
 |---|---|---|
-| `<cmd>` (bare) | **pen**: host read-only reference (system files, docs, data disks), project rw at its real path, no network, `$HOME`/`/root` masked | the pen (no approval) |
-| `sandbox <cmd>` | the project's container: approved toolchain, no network, frozen environment | the container's isolation + the approved image |
+| `<cmd>` (bare) | **pen**: host read-only reference, project rw at its real path, no network, `$HOME`/`/root` masked | the pen (no approval) |
+| `sandbox <cmd>` | the project's container: approved toolchain, no network, frozen | the container's isolation + the approved image |
 | `local [--reason <text>] [--] <cmd>` | the host, current user, unfenced | the human (the gate) |
 | `root [--reason <text>] [--] <cmd>` | the host, root, via sudo + askpass | the human (the gate) + the local sudo prompt |
 
-There is no other channel to the host or the container: the agent's
-autonomous network surface is zero. Toolchains and project deps live in
-the container's image and in the project's own dirs (node_modules, .venv),
-baked in at **provisioning** — an approved, human-reviewed event.
+Only `local`/`root` parse options (`--reason`, `--`); any other option is
+a grammar error — the tier is the privilege. In the pen and sandbox tiers
+everything is opaque. The standard host file tools are not active
+(`defaultTools: ["bash"]`): every byte the agent touches goes through the
+shell.
 
-## The provisioning flow
+## The pen
 
-The container does not exist until you provision it, and it changes only
-through this flow:
+bwrap, fully unshared (user/pid/ipc/uts/cgroup/net), the caller's own uid:
 
-1. The agent writes `.sandbox/Containerfile` in the project: `FROM`
-   whatever base fits the work (line 1 of the review), toolchains as `RUN`
-   lines via the base's package manager, project deps baked at `/deps`
-   from the project's lockfiles.
-2. The agent links the baked dep dirs into the project (one symlink per
-   dep dir, same name, project root — `ln -s /deps/node_modules
-   node_modules`).
+- the project rw at its real path (binds last);
+- `$HOME` and `/root` masked with fresh tmpfs;
+- everything else read-only: `--ro-bind / /` plus every real mount point
+  from `/proc/self/mountinfo` (the scan is load-bearing on this host:
+  `/home` is a separate btrfs subvolume);
+- `/tmp` a fresh writable tmpfs; `/run*` and network-backed FUSE mounts
+  masked; file mount points `--remount-ro`.
+
+On a pen-caused failure (matched on stderr patterns, regardless of exit
+code) the shell appends a trailer that teaches the boundary:
+
+    [pen] exit 1; read-only host (project rw) — writes outside the project require local or root
+
+Debug: `AGENT_SANDBOX_DEBUG_LOG=<file>` appends the exact bwrap/podman argv.
+
+## The sandbox (the container)
+
+One container per project: `agent-<sha256(realpath(project))[:12]>`,
+`--network=none`, the project rw at the same path, a per-project home dir
+at `/home/agent`, `--userns=keep-id` + `exec --user $(id -u)`. The image
+is built from the project's `.sandbox/Containerfile` — nothing injected;
+commands run via `/bin/sh`.
+
+Provisioning flow (the only way the environment changes):
+
+1. The agent writes `.sandbox/Containerfile` (`FROM` + toolchain `RUN`
+   lines + project deps baked at `/deps` from the lockfiles).
+2. The agent links the baked dep dirs into the project (`ln -s
+   /deps/node_modules node_modules`).
 3. The agent requests: `local --reason "…" sandbox-provision
-   .sandbox/Containerfile`. You read the Containerfile and decide —
-   desktop notification or the `elevated` CLI.
-4. On approval, `sandbox-provision` (host-side, rootless podman, no sudo)
-   builds the image — your Containerfile as-is, nothing injected — and
-   creates the runtime container `agent-<hash>` (`--network=none`, project
-   rw at its real path, keep-id).
+   .sandbox/Containerfile`. The human reads the Containerfile and decides
+   (desktop notification or the `elevated` CLI).
+4. On approval, `sandbox-provision` builds the image (`podman build --net
+   slirp4netns`, the file as-is) and creates the container.
 
-The runtime container has **no network** and the environment is
-**frozen**: `npm install` / `pip install` fail inside it. A new dependency
-is a Containerfile change + re-provision. The container is disposable — if
-it dies, the sandbox tier recreates it from the image (same approved spec,
-no new approval); if the image is gone, the flow starts over (a new
-approval).
+Frozen: no runtime installs (no network). A new dependency is a
+Containerfile change + re-provision. The container is disposable — a
+missing container is recreated from the image (no new approval); a missing
+image is a re-provision.
 
-## Install
+## The gate
 
-The install phase (PLAN.md, phase 5) ships `install.sh` / `uninstall.sh` /
-`verify.sh` for the four binaries + `hitl-gate.service`. Requirements:
-CachyOS/Arch x86-64, a desktop session (notifications for elevation),
-podman, bubblewrap, slirp4netns, git, sudo, kdialog, dbus.
+`hitl-gate` is a user systemd service on the session bus
+(`org.hitl.elevation`, path `/elevation` — provisional name, one constant
+in the protocol crate). It holds pending requests in memory + a bounded
+history (100), expires undecided requests after a 10-minute TTL (zbus 5
+does not expose the caller's bus name, so TTL instead of caller-death
+cancellation), and never runs agent commands. The session bus is the
+per-user boundary (/run/user/UID is 0700); no policy file.
 
-The sandboxed pi **is your pi**: one agent directory (`~/.pi/agent`), one
-session history, one model registry. `pishi` runs the project guard in the
-cwd, then execs pi-bolt (or `pi`).
+The local/root tiers of agent-shell register the request, block on the
+`Resolved` signal (no timeout), and watch the gate's bus name. On approval
+the local tier runs the command as the user (no pen — the approval is the
+control); the root tier runs it via `SUDO_ASKPASS=elevated-askpass sudo -A`
+(kdialog prompt; the password never touches the shell). Exit contract:
+`0`/`N` approved · `3` denied · `4` cancelled / gate unavailable.
 
-## Troubleshooting
+An approved command can do anything a user (or root) command can —
+including resolving another request over the bus. That is by design: the
+human approved the exact command, so approving a request from an approved
+command is what was approved.
 
-- **`[pen] exit N; read-only host …`** after a bare command — the pen
-  worked; the command tried to write outside the project. Re-run that
-  segment under `local` (or `root`) with a reason.
-- **`sandbox: no container or image for this project`** — not provisioned
-  (or the image was deleted). Follow the flow above.
-- **`npm install` / `pip install` fail inside the sandbox** — by design
-  (no network, frozen environment). Bake the dep into `/deps` in the
-  Containerfile (and link it into the project) and re-provision.
-- **A local/root call returns rc 4** — the gate service is down
-  (`systemctl --user status hitl-gate`); the request was not executed.
-- **A local/root call returns rc 3** — the human denied it; the command
-  did not run. The reason (if any) comes back in the output.
-- **Pen mounts look wrong** — `AGENT_SANDBOX_DEBUG_LOG=/tmp/pen.log` and
-  run the command; the exact bwrap argv is appended to the log.
-- **Re-provisioning leaves the previous image dangling** — expected;
-  `podman image prune` removes it.
+The human's surface:
+
+    elevated list [--json]
+    elevated resolve <id> approve|deny [--reason <text>]
+    elevated history [--json]
+
+Resolution can come from the notification's action buttons or the CLI —
+same D-Bus method. Headless: the gate logs and continues; the CLI is the
+surface.
+
+## Project guard
+
+`pishi` runs the guard in the cwd before exec'ing pi: the project must be
+a git work tree (auto-init is guarded: refuse rclone mounts, capped file
+count 10,000); on init a local identity is set.
+
+## Layout
+
+    Cargo.toml           workspace
+    elevation-protocol/  the D-Bus contract + client
+    agent-shell/         the shell (router, pen, sandbox, elevation)
+    hitl-gate/           the gate (daemon, elevated CLI, elevated-askpass)
+    systemd/             hitl-gate.service (user unit)
+    pi/                  the extension (TS) + pi settings
+    bin/                 pishi (launcher), sandbox-provision (host-side)
+
+Binaries (→ ~/.local/bin): agent-shell, hitl-gate, elevated, elevated-askpass.
+
+## Security notes
+
+- The agent's autonomous network surface is zero; the only networked
+  moment is the approved host-side image build (outbound-only by default).
+- The pen and the container have no session-bus socket (/run is masked) —
+  they cannot reach the gate at all.
+- What bwrap does not protect against: a world-writable file outside the
+  project (a read-only bug in the host).
+- Extensions are trusted host code: the pen and the container control the
+  agent's execution, not the harness's extensions.
+
+## Status
+
+- [x] workspace + protocol + grammar + pen (E2E in the dev container)
+- [x] hitl-gate (daemon, CLI, askpass; E2E on a private session bus)
+- [x] sandbox + elevation tiers in agent-shell (E2E on a private session bus)
+- [ ] sandbox tier E2E on the host (no podman in the dev container)
+- [ ] the pi extension: TUI approval (the old tool registrations go)
+- [ ] install.sh / uninstall.sh / verify.sh + the settings contract
+
+Open: repo name + D-Bus name (provisional), TTL vs. background jobs
+(pi-durable's "approve later" vs. the 10-minute TTL), image GC,
+confidential dirs (hardcoded `$HOME`/`/root` in v1).
+
+## Requirements
+
+CachyOS/Arch x86-64, a desktop session (notifications), podman,
+bubblewrap, slirp4netns, git, sudo, kdialog, dbus.

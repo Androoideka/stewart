@@ -1,21 +1,10 @@
-//! agent-shell — the agent's shell: one bash-shaped surface, four
-//! privilege tiers selected by an optional command prefix.
+//! The agent's shell: one bash-shaped surface, four privilege tiers
+//! selected by an optional command prefix (pen, sandbox, local, root).
 //!
-//! The harness contract (what pi's bash tool does, and what any harness
-//! using `shell -c <command>` gives):
-//!
-//!     agent-shell -c <command>     cwd = the project directory
-//!
-//! Tiers:
-//!   <command>                          the pen (bwrap; no approval)
-//!   sandbox <command>                  the project's provisioned container
-//!   local [--reason <text>] [--] <c>   the host, current user (the gate)
-//!   root  [--reason <text>] [--] <c>   the host, root (the gate + sudo)
-//!
-//! Abort semantics: the harness SIGKILLs the shell's process group; the
-//! shell is the group leader and bwrap is its child, so the pen dies with
-//! it and the D-Bus connection to the gate closes — the gate cancels the
-//! request on the disconnect.
+//! Harness contract: `agent-shell -c <command>`, cwd = the project.
+//! Abort: the harness SIGKILLs the process group; the shell is the group
+//! leader, so the pen dies with it and the gate connection closes — the
+//! request is cancelled.
 
 mod elevation;
 mod grammar;

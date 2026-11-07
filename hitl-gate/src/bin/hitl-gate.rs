@@ -1,9 +1,6 @@
-//! hitl-gate — the human-in-the-loop gate daemon.
-//!
-//! Owns org.agentsandbox.elevation on the session bus; serves the
-//! elevation-protocol interface at /elevation; expires undecided requests
-//! after the TTL; relays desktop-notification actions to resolutions.
-//! Never runs agent commands.
+//! The gate daemon: owns org.hitl.elevation on the session bus, expires
+//! undecided requests after the TTL, relays notification actions to
+//! resolutions. Never runs agent commands.
 use std::sync::Arc;
 
 use elevation_protocol::{BUS_NAME, OBJECT_PATH};

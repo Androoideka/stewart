@@ -1,16 +1,10 @@
 //! The tier grammar: one privilege level per tool call, selected by the
-//! first token of the command string.
+//! first token of the command string (pen, sandbox, local, root).
 //!
-//!     <cmd>                            the pen (default; no approval)
-//!     sandbox <cmd>                    the project's container
-//!     local [--reason <text>] [--] <cmd>   host, current user (approval)
-//!     root  [--reason <text>] [--] <cmd>   host, root (approval)
-//!
-//! Only `user`/`sudo` parse options (`--reason`, `--`); any other option
-//! is a grammar error — the tier IS the privilege. In the pen and sandbox
-//! tiers everything is opaque: `foo --reason bar` is just a command.
+//! Only local/root parse options (--reason, --); any other option is a
+//! grammar error — the tier IS the privilege. In the pen and sandbox tiers
+//! everything is opaque: `foo --reason bar` is just a command.
 
-/// The four privilege tiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tier {
     /// Bare command: the bwrap pen (host ro, project rw, no network).
@@ -23,13 +17,10 @@ pub enum Tier {
     Root,
 }
 
-/// A parsed command: tier + the opaque command + the optional reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Parsed {
     pub tier: Tier,
-    /// The command to run, opaque (pipes, redirects, all of it).
     pub command: String,
-    /// The `--reason` text (local/root tiers only).
     pub reason: Option<String>,
 }
 
@@ -54,7 +45,6 @@ fn is_ws(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }
 
-/// Parse the command string into a tier + opaque command + optional reason.
 pub fn parse(input: &str) -> Result<Parsed, GrammarError> {
     if input.trim_start_matches(is_ws).is_empty() {
         return Err(err(
@@ -153,12 +143,10 @@ pub fn parse(input: &str) -> Result<Parsed, GrammarError> {
     }
 }
 
-/// Read one bash-style argument from `s` (no leading whitespace).
-/// Returns (argument, remainder); None on an unterminated quote.
-///
-/// Quote semantics (bash): '...' is literal; "..." with backslash escapes
-/// for " \ $ ` and line continuation; a backslash outside quotes escapes
-/// the next character.
+/// Read one bash-style argument (no leading whitespace); None on an
+/// unterminated quote. '...' literal; "..." with backslash escapes for
+/// " \ $ ` and line continuation; a backslash outside quotes escapes the
+/// next character.
 fn read_arg(s: &str) -> Option<(String, &str)> {
     let mut out = String::new();
     let mut chars = s.char_indices();

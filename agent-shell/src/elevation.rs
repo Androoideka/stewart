@@ -1,10 +1,7 @@
 //! The local/root tiers: request → wait for the human's decision → execute.
 //!
-//! Exit contract: `0` approved + command rc 0 · `N` approved + command rc N
-//! · `3` denied · `4` cancelled / gate unavailable.
-//!
-//! The password never touches this process: sudo runs with `-A` and
-//! SUDO_ASKPASS=elevated-askpass, which shows the prompt itself.
+//! Exit contract: 0/N approved · 3 denied · 4 cancelled / gate unavailable.
+//! The password never touches this process: sudo -A + SUDO_ASKPASS.
 
 use std::process::{Command, ExitCode};
 
@@ -31,8 +28,8 @@ pub async fn run(command: &str, root: bool, reason: &str, positional: &[String])
          (elevated list · elevated resolve {id} approve)"
     );
 
-    // Watch the gate's bus name: if the gate dies while we wait, fail fast
-    // instead of blocking forever (the Resolved signal would never come).
+    // Fail fast if the gate dies while we wait (the Resolved signal would
+    // never come).
     let conn = client.connection().clone();
     let decision = tokio::select! {
         res = client.wait_resolved(&id) => match res {
@@ -61,7 +58,6 @@ pub async fn run(command: &str, root: bool, reason: &str, positional: &[String])
     }
 }
 
-/// Resolves when the gate's bus name loses its owner (gate process died).
 async fn gate_disappeared(conn: &zbus::Connection) {
     let Ok(dbus) = zbus::fdo::DBusProxy::new(conn).await else {
         return;
@@ -110,8 +106,7 @@ fn execute(command: &str, root: bool, positional: &[String]) -> ExitCode {
     }
 }
 
-/// elevated-askpass, preferring the directory this binary was started from
-/// (cargo install puts both in the same directory), then PATH.
+/// elevated-askpass: next to this binary (cargo install), then PATH.
 fn find_askpass() -> String {
     let in_bin_dir = std::env::current_exe()
         .ok()

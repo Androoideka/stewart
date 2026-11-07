@@ -1,28 +1,10 @@
-//! hitl-gate — the human-in-the-loop approval gate.
+//! The human-in-the-loop approval gate: daemon (session-bus service),
+//! `elevated` CLI, `elevated-askpass`.
 //!
-//! One crate, three binaries:
-//!   hitl-gate          the user systemd service; owns org.agentsandbox.elevation
-//!                      on the session bus; holds pending requests + bounded
-//!                      history; expires undecided requests after a TTL.
-//!                      Never runs agent commands.
-//!   elevated           the human's CLI: list / resolve. The phone-safe
-//!                      surface, and the pi extension's interface.
-//!   elevated-askpass   the sudo askpass: presents the password prompt to
-//!                      the human (kdialog/zenity), prints the password to
-//!                      stdout.
-//!
-//! The gate is caller-agnostic: any process on the session bus can
-//! register a request and wait for the decision. Today's caller is
-//! agent-shell (its local/root tiers); `elevated` and the pi extension
-//! are surfaces for the human, not callers.
-//!
-//! ## Why TTL instead of caller-death cancellation
-//!
-//! zbus 5's service interface does not expose the caller's unique bus name
-//! to method implementations, so the gate cannot watch a specific caller
-//! for NameOwnerChanged. Pending requests instead expire after
-//! [`PENDING_TTL`] (swept on every method call and on a 30 s timer). The
-//! Resolved signal (decision `cancelled`) unblocks any in-process waiter.
+//! Pending requests expire after PENDING_TTL (10 min) instead of being
+//! cancelled on caller death: zbus 5 does not expose the caller's unique
+//! bus name to method implementations, so the gate cannot watch a specific
+//! caller. The Resolved signal (decision `cancelled`) unblocks the waiter.
 
 use std::{
     sync::Arc,
@@ -39,7 +21,6 @@ use zbus::object_server::SignalEmitter;
 
 /// Pending requests older than this expire as `cancelled`.
 pub const PENDING_TTL: Duration = Duration::from_secs(10 * 60);
-/// History kept after resolution.
 const HISTORY_LIMIT: usize = 100;
 
 #[derive(Clone, Debug)]
@@ -113,8 +94,8 @@ impl GateState {
         out
     }
 
-    /// Remove a pending request and record it as resolved. Returns the
-    /// removed request. No signal emission — the caller does that.
+    /// Remove a pending request into history. No signal emission — the
+    /// caller does that.
     pub fn take(&mut self, id: &str, decision: Decision, reason: &str) -> Option<Pending> {
         let p = self.pending.remove(id)?;
         self.history.insert(
@@ -133,8 +114,8 @@ impl GateState {
         Some(p)
     }
 
-    /// Expire all pending requests past the TTL. Returns (id, decision,
-    /// reason) triples for the signal emissions the caller must make.
+    /// Expire pending requests past the TTL; returns the Resolved-signal
+    /// triples the caller must emit.
     pub fn sweep_expired(&mut self) -> Vec<(String, String, String)> {
         let now = Instant::now();
         let expired: Vec<String> = self
@@ -171,8 +152,8 @@ impl GateState {
     }
 }
 
-/// The gate's D-Bus interface. Method names map to the protocol crate's
-/// CamelCase names (request → Request, …).
+/// The gate's D-Bus interface (method names map to the protocol's
+/// CamelCase names).
 pub struct Gate {
     state: Arc<Mutex<GateState>>,
     connection: Connection,
@@ -196,7 +177,7 @@ impl Gate {
         let _ = self
             .emitter
             .emit(
-                "org.agentsandbox.elevation",
+                "org.hitl.elevation",
                 "Resolved",
                 &(
                     id.to_string(),
@@ -207,8 +188,8 @@ impl Gate {
             .await;
     }
 
-    /// Best-effort desktop notification with Approve/Deny actions. A
-    /// missing notification daemon (headless) is not an error.
+    /// Best-effort desktop notification; headless (no daemon) is not an
+    /// error.
     async fn notify(&self, id: &str, command: &str, root: bool) {
         let Ok(proxy) = NotificationsProxy::builder(&self.connection).build().await else {
             return;
@@ -245,7 +226,7 @@ impl Gate {
     }
 }
 
-#[zbus::interface(name = "org.agentsandbox.elevation")]
+#[zbus::interface(name = "org.hitl.elevation")]
 impl Gate {
     async fn request(
         &self,
@@ -310,8 +291,8 @@ impl Gate {
         Ok(())
     }
 
-    /// Emitted on resolve (approve, deny, or TTL cancel). The first
-    /// parameter is the emitter the macro injects; it is not on the wire.
+    /// The first parameter is the emitter the macro injects; it is not on
+    /// the wire.
     #[zbus(signal)]
     async fn resolved(
         _emitter: &SignalEmitter<'_>,
@@ -338,13 +319,11 @@ trait Notifications {
         timeout: i32,
     ) -> zbus::Result<u32>;
 
-    /// Emitted when the user activates a notification action.
     #[zbus(signal)]
     fn action_activated(&self, notification_id: u32, action_key: &str);
 }
 
-/// Desktop-notification action monitor: Approve/Deny clicks resolve the
-/// request. Runs as a task next to the daemon.
+/// Approve/Deny clicks on the desktop notification resolve the request.
 pub async fn action_monitor(
     connection: Connection,
     state: Arc<Mutex<GateState>>,
@@ -380,7 +359,7 @@ pub async fn action_monitor(
         }
         let _ = emitter
             .emit(
-                "org.agentsandbox.elevation",
+                "org.hitl.elevation",
                 "Resolved",
                 &(request_id, decision.as_str().to_string(), reason),
             )
@@ -396,7 +375,7 @@ pub async fn ttl_sweeper(state: Arc<Mutex<GateState>>, emitter: SignalEmitter<'s
         let expired = state.lock().await.sweep_expired();
         for (id, dec, r) in expired {
             let _ = emitter
-                .emit("org.agentsandbox.elevation", "Resolved", &(id, dec, r))
+                .emit("org.hitl.elevation", "Resolved", &(id, dec, r))
                 .await;
         }
     }

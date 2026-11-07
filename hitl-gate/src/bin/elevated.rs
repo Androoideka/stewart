@@ -1,10 +1,7 @@
-//! elevated — the human's CLI for the gate.
+//! The human's CLI for the gate:
 //!
 //!   elevated list [--json]
 //!   elevated resolve <id> approve|deny [--reason <text>]
-//!
-//! Works from the TUI pane, a terminal, or a phone. The pi extension and
-//! the future phone app use the same D-Bus interface.
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};

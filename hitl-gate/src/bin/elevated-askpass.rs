@@ -1,10 +1,6 @@
-//! elevated-askpass — the sudo askpass.
-//!
-//! sudo spawns it with argv[1] = the prompt. Presents the prompt to the
-//! human (kdialog, falling back to zenity; display self-discovered —
-//! sudo's env_reset strips DISPLAY) and prints the password to stdout.
-//! Headless or no dialog tool: clear error, non-zero exit, so sudo fails
-//! cleanly and the agent sees the denial.
+//! The sudo askpass: presents the prompt (argv[1]) to the human via
+//! kdialog/zenity and prints the password to stdout. Headless: clear
+//! error, non-zero exit, so sudo fails cleanly.
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {

@@ -1,7 +1,5 @@
-//! The pen: the default tier. A bwrap fence around the command — the host
-//! as a read-only reference, the project rw at its real path, no network,
-//! $HOME and /root masked.
-//!
+//! The pen: the default tier. A bwrap fence — host ro, project rw at its
+//! real path, no network, $HOME and /root masked.
 //! Debug: AGENT_SANDBOX_DEBUG_LOG=<file> appends the exact bwrap argv.
 
 use std::fs;
@@ -10,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 /// stderr patterns that indicate a pen-caused failure (matched regardless
-/// of exit code — a mid-chain permission failure can end with rc 0).
+/// of exit code).
 const FENCE_PATTERNS: &[&str] = &[
     "Read-only file system",
     "Permission denied",
@@ -23,8 +21,8 @@ const FENCE_PATTERNS: &[&str] = &[
     "AppArmor",
 ];
 
-/// mountinfo encodes special characters in mount points as octal escapes
-/// (\040 space, \011 tab, \012 newline, \\ backslash).
+/// Decode mountinfo's octal escapes (\040 space, \011 tab, \012 newline,
+/// \\ backslash).
 pub fn decode_mountpoint(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -53,13 +51,9 @@ pub fn decode_mountpoint(s: &str) -> String {
     out
 }
 
-/// The per-mount-point bwrap flags (the ro-bind list + the tmpfs masks),
-/// in the tested order.
-///
-/// File mount points (a single file bind-mounted on its own, e.g.
-/// /run/.containerenv in podman) cannot take a directory bind or a tmpfs
-/// mask — they get `--remount-ro` instead: the mount stays (contents
-/// visible, which is what the ro category promises) but read-only.
+/// The per-mount-point bwrap flags (ro-binds + tmpfs masks), in the
+/// tested order. File mount points (e.g. /run/.containerenv in podman)
+/// cannot take a directory bind or tmpfs mask — they get --remount-ro.
 pub fn mount_binds(mountinfo: &str) -> Vec<String> {
     let mut binds: Vec<String> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
@@ -91,9 +85,8 @@ pub fn mount_binds(mountinfo: &str) -> Vec<String> {
         {
             continue;
         }
-        // Not a directory (a file or device bind-mounted on its own, e.g.
-        // /dev/null or /run/.containerenv in podman): a directory bind or
-        // tmpfs mask cannot cover it — remount it read-only instead.
+        // File/device mount points (e.g. /dev/null): remount-ro instead of
+        // bind/mask.
         let is_dir = fs::symlink_metadata(&mp)
             .map(|m| m.is_dir())
             .unwrap_or(true);
@@ -103,15 +96,15 @@ pub fn mount_binds(mountinfo: &str) -> Vec<String> {
             continue;
         }
         if mp.starts_with("/dev/") || mp.starts_with("/tmp/") || mp.starts_with("/run/") {
-            // Fresh tmpfs mask. The /dev/* masks are redundant once --dev
-            // replaces /dev (verified).
+            // Fresh tmpfs mask (the /dev/* masks are redundant once --dev
+            // replaces /dev).
             binds.push("--tmpfs".into());
             binds.push(mp);
             continue;
         }
         if fstype.starts_with("fuse.") {
-            // Network-backed FUSE (rclone, sshfs): reads would fetch from
-            // the cloud, rw mounts would write through — both bypass the pen.
+            // Network-backed FUSE (rclone, sshfs): reads fetch from the
+            // cloud — mask it.
             binds.push("--tmpfs".into());
             binds.push(mp);
             continue;
@@ -222,8 +215,8 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
             });
     }
 
-    // stderr to a temp file (unbounded); stdout is
-    // inherited so the harness streams it live.
+    // stderr to a temp file (unbounded); stdout inherited so the harness
+    // streams it live.
     let err_path: PathBuf = std::env::temp_dir().join(format!(
         "agent-shell-err-{}-{}",
         std::process::id(),
@@ -265,8 +258,8 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
     let _ = fs::remove_file(&err_path);
     eprint!("{stderr}");
 
-    // bwrap-level failure (the pen could not start — bwrap's own error
-    // lines, not the command's): a harness error, never a pen trailer.
+    // bwrap-level failure (bwrap's own error lines): a harness error,
+    // never a pen trailer.
     if stderr.lines().any(|l| l.starts_with("bwrap: ")) {
         eprintln!(
             "[pen] bwrap failure — the pen could not start (harness error, not a command failure)"
@@ -310,7 +303,6 @@ fn rc_to_exit(status: &std::process::ExitStatus) -> ExitCode {
     ExitCode::from(rc_of(status) as u8)
 }
 
-/// Quote an argv element for the debug log (printf %q style).
 fn shquote(s: &str) -> String {
     if !s.is_empty()
         && s.chars().all(|c| {
