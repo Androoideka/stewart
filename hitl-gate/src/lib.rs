@@ -188,7 +188,7 @@ impl Gate {
             title.push('…');
         }
         let text = if detail.is_empty() { summary } else { detail };
-        let body = format!("{text}\n\nresolve: hitl resolve {id} approve");
+        let body = format!("{text}\n\nhitl approve {id}");
         let actions = vec![
             (
                 zbus::zvariant::Value::from("approve"),

@@ -1,14 +1,15 @@
 //! The human's CLI for the gate:
 //!
 //!   hitl list [--json]
-//!   hitl resolve <id> approve|deny [--reason <text>]
+//!   hitl approve <id> [--reason <text>]
+//!   hitl deny <id> [--reason <text>]
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use elevation_protocol::{Client, Decision};
 
 #[derive(Parser)]
-#[command(name = "hitl", about = "List and resolve requests at the hitl gate")]
+#[command(name = "hitl", about = "List, approve, and deny requests at the hitl gate")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -22,12 +23,18 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Approve or deny a pending request
-    Resolve {
+    /// Approve a pending request
+    Approve {
         /// Request id (from `hitl list`)
         id: String,
-        /// approve or deny
-        decision: String,
+        /// A note recorded with the decision
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Deny a pending request
+    Deny {
+        /// Request id (from `hitl list`)
+        id: String,
         /// A note recorded with the decision
         #[arg(long)]
         reason: Option<String>,
@@ -51,16 +58,11 @@ fn main() -> ExitCode {
                         print_table(&entries);
                     }
                 }
-                Cmd::Resolve {
-                    id,
-                    decision,
-                    reason,
-                } => {
-                    let decision = Decision::parse(decision)
-                        .ok_or_else(|| anyhow::anyhow!("decision must be approve or deny"))?;
-                    let reason = reason.clone().unwrap_or_default();
-                    client.resolve(id, decision, &reason).await?;
-                    println!("{id} {}", decision.as_str());
+                Cmd::Approve { id, reason } => {
+                    resolve(&client, id, Decision::Approve, reason).await?;
+                }
+                Cmd::Deny { id, reason } => {
+                    resolve(&client, id, Decision::Deny, reason).await?;
                 }
             }
             Ok::<_, anyhow::Error>(())
@@ -72,6 +74,18 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+async fn resolve(
+    client: &Client,
+    id: &str,
+    decision: Decision,
+    reason: &Option<String>,
+) -> anyhow::Result<()> {
+    let reason = reason.clone().unwrap_or_default();
+    client.resolve(id, decision, &reason).await?;
+    println!("{id} {}", decision.as_str());
+    Ok(())
 }
 
 fn print_table(entries: &[elevation_protocol::RequestEntry]) {

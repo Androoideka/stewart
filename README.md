@@ -120,7 +120,8 @@ command is what was approved.
 The human's surface:
 
     hitl list [--json]
-    hitl resolve <id> approve|deny [--reason <text>]
+    hitl approve <id> [--reason <text>]
+    hitl deny <id> [--reason <text>]
 
 Resolution can come from the notification's action buttons or the CLI —
 same D-Bus method. Headless: the gate logs and continues; the CLI is the

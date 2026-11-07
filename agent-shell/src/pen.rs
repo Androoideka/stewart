@@ -3,7 +3,7 @@
 //! Debug: STEWART_DEBUG_LOG=<file> appends the exact bwrap argv.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -215,8 +215,9 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
             });
     }
 
-    // stderr to a temp file (unbounded); stdout inherited so the harness
-    // streams it live.
+    // stderr is teed: live to our stderr (the harness streams it, so it
+    // survives an abort) and to a temp file (unbounded) for fence matching;
+    // stdout is inherited.
     let err_path: PathBuf = std::env::temp_dir().join(format!(
         "agent-shell-err-{}-{}",
         std::process::id(),
@@ -225,7 +226,7 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     ));
-    let file = match fs::File::create(&err_path) {
+    let mut file = match fs::File::create(&err_path) {
         Ok(f) => f,
         Err(e) => {
             eprintln!("agent-shell: cannot create stderr file: {e}");
@@ -236,7 +237,7 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
         .args(&argv[1..])
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
-        .stderr(Stdio::from(file))
+        .stderr(Stdio::piped())
         .spawn()
     {
         Ok(c) => c,
@@ -246,6 +247,29 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let mut reader = match child.stderr.take() {
+        Some(r) => r,
+        None => {
+            let _ = child.wait();
+            eprintln!("agent-shell: no stderr pipe");
+            let _ = fs::remove_file(&err_path);
+            return ExitCode::from(2);
+        }
+    };
+    let teer = std::thread::spawn(move || {
+        let mut out = std::io::stderr();
+        let mut buf = [0u8; 8192];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let _ = out.write_all(&buf[..n]);
+                    let _ = file.write_all(&buf[..n]);
+                }
+                Err(_) => break,
+            }
+        }
+    });
     let status = match child.wait() {
         Ok(s) => s,
         Err(e) => {
@@ -254,9 +278,9 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    teer.join().ok();
     let stderr = fs::read_to_string(&err_path).unwrap_or_default();
     let _ = fs::remove_file(&err_path);
-    eprint!("{stderr}");
 
     // bwrap-level failure (bwrap's own error lines): a harness error,
     // never a pen trailer.

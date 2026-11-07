@@ -30,7 +30,7 @@ pub async fn run(command: &str, root: bool, reason: &str, positional: &[String])
     };
     eprintln!(
         "agent-shell: request {id} registered — waiting for a human decision \
-         (hitl list · hitl resolve {id} approve)"
+         (hitl list · hitl approve {id})"
     );
 
     // Fail fast if the gate dies while we wait (the Resolved signal would
