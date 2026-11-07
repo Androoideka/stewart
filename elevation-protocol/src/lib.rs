@@ -25,6 +25,9 @@ pub const INTERFACE: &str = "org.agentsandbox.elevation";
 pub enum Decision {
     Approve,
     Deny,
+    /// Gate-made: the request expired (TTL) without a human decision.
+    /// Clients cannot resolve with this — only the gate's sweeper can.
+    Cancelled,
 }
 
 impl Decision {
@@ -32,6 +35,7 @@ impl Decision {
         match self {
             Decision::Approve => "approve",
             Decision::Deny => "deny",
+            Decision::Cancelled => "cancelled",
         }
     }
 
@@ -39,6 +43,7 @@ impl Decision {
         match s {
             "approve" => Some(Decision::Approve),
             "deny" => Some(Decision::Deny),
+            "cancelled" => Some(Decision::Cancelled),
             _ => None,
         }
     }
@@ -110,8 +115,9 @@ pub struct Resolution {
 )]
 pub trait Elevation {
     /// Register a request; returns a fresh id. The gate records the command,
-    /// the sudo flag, the reason, and the caller's unique bus name. Every
-    /// request is independent — no coalescing.
+    /// the sudo flag, and the reason. Every request is independent — no
+    /// coalescing. Pending requests expire after the gate's TTL (10 min)
+    /// as `cancelled`.
     async fn request(&self, command: &str, sudo: bool, reason: &str) -> zbus::Result<String>;
 
     /// Pending requests + recent history.
@@ -133,6 +139,11 @@ pub struct Client {
 }
 
 impl Client {
+    /// The underlying session-bus connection (for watchers).
+    pub fn connection(&self) -> &zbus::Connection {
+        &self.connection
+    }
+
     /// Connect to the session bus.
     pub async fn connect() -> anyhow::Result<Self> {
         let connection = zbus::Connection::session()
@@ -160,12 +171,15 @@ impl Client {
 
     /// Approve or deny a pending request.
     pub async fn resolve(&self, id: &str, decision: Decision, reason: &str) -> anyhow::Result<()> {
-        self.proxy().await?.resolve(id, decision.as_str(), reason).await?;
+        self.proxy()
+            .await?
+            .resolve(id, decision.as_str(), reason)
+            .await?;
         Ok(())
     }
 
-    /// Block until the given request is resolved. No timeout — the request
-    /// lives as long as the caller (cancelled on caller death by the gate).
+    /// Block until the given request is resolved. The gate's TTL (10 min)
+    /// bounds the wait: an undecided request resolves as `cancelled`.
     pub async fn wait_resolved(&self, id: &str) -> anyhow::Result<Resolution> {
         use futures_util::StreamExt;
         let mut stream = self.proxy().await?.receive_resolved().await?;
@@ -185,6 +199,8 @@ impl Client {
                 reason: args.reason.to_owned(),
             });
         }
-        Err(anyhow::anyhow!("gate connection closed before request {id} was resolved"))
+        Err(anyhow::anyhow!(
+            "gate connection closed before request {id} was resolved"
+        ))
     }
 }

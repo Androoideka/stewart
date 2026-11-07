@@ -17,8 +17,10 @@
 //! it and the D-Bus connection to the gate closes — the gate cancels the
 //! request on the disconnect.
 
+mod elevation;
 mod fence;
 mod grammar;
+mod sandbox;
 
 use std::process::ExitCode;
 
@@ -51,13 +53,15 @@ fn main() -> ExitCode {
 
     match parsed.tier {
         grammar::Tier::Pen => fence::run(&project, &parsed.command, positional),
-        grammar::Tier::Sandbox => {
-            eprintln!("agent-shell: the sandbox tier is not implemented yet");
-            ExitCode::from(2)
-        }
+        grammar::Tier::Sandbox => sandbox::run(&project, &parsed.command),
         grammar::Tier::User | grammar::Tier::Sudo => {
-            eprintln!("agent-shell: the {} tier is not implemented yet", parsed.tier.as_str());
-            ExitCode::from(2)
+            let sudo = parsed.tier == grammar::Tier::Sudo;
+            let reason = parsed.reason.clone().unwrap_or_default();
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("tokio runtime");
+            rt.block_on(elevation::run(&parsed.command, sudo, &reason, positional))
         }
     }
 }

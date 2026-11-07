@@ -1,0 +1,11 @@
+[Unit]
+Description=Agent shell elevation gate (human-in-the-loop D-Bus service)
+
+[Service]
+Type=simple
+ExecStart=%h/.cargo/bin/hitl-gate
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -23,17 +23,6 @@ pub enum Tier {
     Sudo,
 }
 
-impl Tier {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Tier::Pen => "pen",
-            Tier::Sandbox => "sandbox",
-            Tier::User => "user",
-            Tier::Sudo => "sudo",
-        }
-    }
-}
-
 /// A parsed command: tier + the opaque command + the optional reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Parsed {
@@ -68,7 +57,11 @@ fn is_ws(c: char) -> bool {
 /// Parse the command string into a tier + opaque command + optional reason.
 pub fn parse(input: &str) -> Result<Parsed, GrammarError> {
     if input.trim_start_matches(is_ws).is_empty() {
-        return Err(err("agent-shell", "empty command", "usage: agent-shell -c <command>"));
+        return Err(err(
+            "agent-shell",
+            "empty command",
+            "usage: agent-shell -c <command>",
+        ));
     }
     let trimmed = input.trim_start_matches(is_ws);
     let (first, rest) = match trimmed.split_once(is_ws) {
@@ -78,7 +71,11 @@ pub fn parse(input: &str) -> Result<Parsed, GrammarError> {
     match first {
         "sandbox" => {
             if rest.is_empty() {
-                return Err(err("sandbox", "requires a command", "usage: sandbox <command>"));
+                return Err(err(
+                    "sandbox",
+                    "requires a command",
+                    "usage: sandbox <command>",
+                ));
             }
             Ok(Parsed {
                 tier: Tier::Sandbox,
@@ -87,7 +84,11 @@ pub fn parse(input: &str) -> Result<Parsed, GrammarError> {
             })
         }
         "user" | "sudo" => {
-            let tier = if first == "user" { Tier::User } else { Tier::Sudo };
+            let tier = if first == "user" {
+                Tier::User
+            } else {
+                Tier::Sudo
+            };
             let usage = format!("usage: {first} [--reason <text>] [--] <command>");
             let mut rest = rest;
             let mut reason = None;
@@ -108,8 +109,8 @@ pub fn parse(input: &str) -> Result<Parsed, GrammarError> {
                     if after.is_empty() {
                         return Err(err(first, "--reason requires a value", &usage));
                     }
-                    let (value, command_rest) =
-                        read_arg(after).ok_or_else(|| err(first, "malformed --reason value", &usage))?;
+                    let (value, command_rest) = read_arg(after)
+                        .ok_or_else(|| err(first, "malformed --reason value", &usage))?;
                     reason = Some(value);
                     rest = command_rest.trim_start_matches(is_ws);
                     continue;
@@ -227,7 +228,10 @@ mod tests {
     fn pen_is_the_default() {
         assert_eq!(parse("ls -la").unwrap(), ok(Tier::Pen, "ls -la", None));
         assert_eq!(parse("  ls").unwrap(), ok(Tier::Pen, "  ls", None));
-        assert_eq!(parse("--reason \"x\" ls").unwrap(), ok(Tier::Pen, "--reason \"x\" ls", None));
+        assert_eq!(
+            parse("--reason \"x\" ls").unwrap(),
+            ok(Tier::Pen, "--reason \"x\" ls", None)
+        );
         assert_eq!(
             parse("echo a | grep a && true").unwrap(),
             ok(Tier::Pen, "echo a | grep a && true", None)
@@ -237,7 +241,10 @@ mod tests {
     #[test]
     fn sandbox_takes_an_opaque_command() {
         assert_eq!(parse("sandbox ls").unwrap(), ok(Tier::Sandbox, "ls", None));
-        assert_eq!(parse("sandbox npm run build").unwrap(), ok(Tier::Sandbox, "npm run build", None));
+        assert_eq!(
+            parse("sandbox npm run build").unwrap(),
+            ok(Tier::Sandbox, "npm run build", None)
+        );
         assert_eq!(
             parse("sandbox --reason \"x\" ls").unwrap(),
             ok(Tier::Sandbox, "--reason \"x\" ls", None)
@@ -260,15 +267,26 @@ mod tests {
     fn reason_flag() {
         let p = parse(r#"user --reason "fix the build" make"#).unwrap();
         assert_eq!(p, ok(Tier::User, "make", Some("fix the build")));
-        let p = parse("user --reason 'node 22 + deps' sandbox-provision .sandbox/Containerfile").unwrap();
+        let p = parse("user --reason 'node 22 + deps' sandbox-provision .sandbox/Containerfile")
+            .unwrap();
         assert_eq!(
             p,
-            ok(Tier::User, "sandbox-provision .sandbox/Containerfile", Some("node 22 + deps"))
+            ok(
+                Tier::User,
+                "sandbox-provision .sandbox/Containerfile",
+                Some("node 22 + deps")
+            )
         );
-        let p = parse(r#"sudo --reason "reboot the disk array" mdadm --assemble /dev/md0 /dev/sdb"#).unwrap();
+        let p =
+            parse(r#"sudo --reason "reboot the disk array" mdadm --assemble /dev/md0 /dev/sdb"#)
+                .unwrap();
         assert_eq!(
             p,
-            ok(Tier::Sudo, "mdadm --assemble /dev/md0 /dev/sdb", Some("reboot the disk array"))
+            ok(
+                Tier::Sudo,
+                "mdadm --assemble /dev/md0 /dev/sdb",
+                Some("reboot the disk array")
+            )
         );
         let p = parse(r#"user --reason "" true"#).unwrap();
         assert_eq!(p, ok(Tier::User, "true", Some("")));
@@ -279,7 +297,10 @@ mod tests {
     #[test]
     fn dash_dash_terminates_options() {
         assert_eq!(parse("user -- make").unwrap(), ok(Tier::User, "make", None));
-        assert_eq!(parse("user -- -e bash").unwrap(), ok(Tier::User, "-e bash", None));
+        assert_eq!(
+            parse("user -- -e bash").unwrap(),
+            ok(Tier::User, "-e bash", None)
+        );
         assert_eq!(
             parse(r#"user --reason "x" -- -e bash"#).unwrap(),
             ok(Tier::User, "-e bash", Some("x"))
@@ -306,7 +327,11 @@ mod tests {
 
     #[test]
     fn malformed_reason() {
-        for cmd in ["user --reason", "user --reason \"unterminated", "user --reason 'unterminated"] {
+        for cmd in [
+            "user --reason",
+            "user --reason \"unterminated",
+            "user --reason 'unterminated",
+        ] {
             assert!(parse(cmd).is_err(), "{cmd}");
         }
     }

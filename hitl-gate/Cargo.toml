@@ -23,3 +23,5 @@ serde_json = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
 elevation-protocol = { path = "../elevation-protocol" }
+tokio = { workspace = true }
+futures-util = { workspace = true }

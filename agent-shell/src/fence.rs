@@ -125,7 +125,11 @@ pub fn mount_binds(mountinfo: &str) -> Vec<String> {
 }
 
 /// Build the full bwrap argv for `command` (project directory `project`).
-pub fn bwrap_argv(project: &Path, command: &str, positional: &[String]) -> Result<Vec<String>, String> {
+pub fn bwrap_argv(
+    project: &Path,
+    command: &str,
+    positional: &[String],
+) -> Result<Vec<String>, String> {
     let mountinfo = fs::read_to_string("/proc/self/mountinfo")
         .map_err(|e| format!("agent-shell: cannot read /proc/self/mountinfo: {e}"))?;
 
@@ -196,10 +200,26 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
 
     if let Ok(log) = std::env::var("AGENT_SANDBOX_DEBUG_LOG") {
         if !log.is_empty() {
-            let _ = fs::OpenOptions::new().create(true).append(true).open(&log).and_then(|mut f| {
-                writeln!(f, "agent-shell project={} command={}", project.to_string_lossy(), command)?;
-                writeln!(f, "{}", argv.iter().map(|s| shquote(s)).collect::<Vec<_>>().join(" "))
-            });
+            let _ = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log)
+                .and_then(|mut f| {
+                    writeln!(
+                        f,
+                        "agent-shell project={} command={}",
+                        project.to_string_lossy(),
+                        command
+                    )?;
+                    writeln!(
+                        f,
+                        "{}",
+                        argv.iter()
+                            .map(|s| shquote(s))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    )
+                });
         }
     }
 
@@ -249,16 +269,22 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
     // bwrap-level failure (the pen could not start — bwrap's own error
     // lines, not the command's): a harness error, never a fence trailer.
     if stderr.lines().any(|l| l.starts_with("bwrap: ")) {
-        eprintln!("[pen] bwrap failure — the pen could not start (harness error, not a command failure)");
+        eprintln!(
+            "[pen] bwrap failure — the pen could not start (harness error, not a command failure)"
+        );
         return rc_to_exit(&status);
     }
 
     let rc = rc_of(&status);
     if FENCE_PATTERNS.iter().any(|p| stderr.contains(p)) || rc == 126 {
         if rc == 0 {
-            eprintln!("[pen] exit 0; an earlier command in the chain hit a permission error; later commands may not have run.");
+            eprintln!(
+                "[pen] exit 0; an earlier command in the chain hit a permission error; later commands may not have run."
+            );
         } else {
-            eprintln!("[pen] exit {rc}; read-only host (project rw) — writes outside the project require user or sudo");
+            eprintln!(
+                "[pen] exit {rc}; read-only host (project rw) — writes outside the project require user or sudo"
+            );
         }
     }
     ExitCode::from(rc as u8)
@@ -288,8 +314,9 @@ fn rc_to_exit(status: &std::process::ExitStatus) -> ExitCode {
 /// Quote an argv element for the debug log (printf %q style).
 fn shquote(s: &str) -> String {
     if !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '/' | '_' | '-' | '=' | ',' | ':'))
+        && s.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '/' | '_' | '-' | '=' | ',' | ':')
+        })
     {
         return s.to_owned();
     }
@@ -312,7 +339,10 @@ mod tests {
 
     #[test]
     fn decodes_octal_escapes() {
-        assert_eq!(decode_mountpoint("/home/agent\\040projects"), "/home/agent projects");
+        assert_eq!(
+            decode_mountpoint("/home/agent\\040projects"),
+            "/home/agent projects"
+        );
         assert_eq!(decode_mountpoint("/a\\011b"), "/a\tb");
         assert_eq!(decode_mountpoint("/a\\012b"), "/a\nb");
         assert_eq!(decode_mountpoint("/a\\134b"), "/a\\b");
@@ -341,7 +371,12 @@ mod tests {
         let binds = mount_binds(MOUNTINFO);
         let list: Vec<&str> = binds.iter().map(String::as_str).collect();
         // dedupe: /home appears twice in mountinfo, bound once
-        assert_eq!(list.windows(2).filter(|w| w == &["--ro-bind", "/home"]).count(), 1);
+        assert_eq!(
+            list.windows(2)
+                .filter(|w| w == &["--ro-bind", "/home"])
+                .count(),
+            1
+        );
         // root and /dev are not ro-bound (handled by --ro-bind / and --dev)
         assert!(!list.contains(&"/dev"));
         // /dev/*, /tmp/*, /run/* are masked
@@ -351,7 +386,10 @@ mod tests {
         // fuse mounts are masked (including the portal under /run)
         assert!(list.windows(2).any(|w| w == ["--tmpfs", "/mnt/rclone"]));
         // escaped mount points are decoded and ro-bound
-        assert!(list.windows(2).any(|w| w == ["--ro-bind", "/data/disk one"]));
+        assert!(
+            list.windows(2)
+                .any(|w| w == ["--ro-bind", "/data/disk one"])
+        );
         // everything else is ro-bound
         assert!(list.windows(2).any(|w| w == ["--ro-bind", "/proc"]));
         assert!(list.windows(2).any(|w| w == ["--ro-bind", "/sys"]));
