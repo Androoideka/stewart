@@ -90,7 +90,7 @@ to build, in what order, and what's still open.
 - **The askpass bridge is folded into the sudo flow.** Approving a sudo
   request starts the command; the local sudo prompt (askpass → kdialog)
   is the second step of the same interaction.
-- The pen keeps the same fence semantics as the tested bash fence
+- The pen has the tested fence semantics
   (mountinfo-derived ro-binds, fuse/`/dev`/`/tmp`/`/run` masking, $HOME
   and /root masked, unbounded stderr, trailer on fence-caused failure).
   Pen trailer: `…require user or sudo`.
@@ -156,9 +156,9 @@ elevated-askpass.
   deny (rc 3, did not run), sudo contract (argv `-A bash -c <cmd>`,
   askpass found next to the binary, prompt attempted, headless fails
   cleanly), gate death while waiting (rc 4 fast-fail).
-- Deletions: bin/agent-shell (bash), bin/sandbox-runner (bash) — deferred
-  to the phase 5 install cutover so the production harness keeps working
-  on the bash fence until the Rust one is installed.
+- Deletions: bin/agent-shell (bash), bin/sandbox-runner (bash) — done.
+  The Rust fence is the only fence; the old implementation lives in git
+  history, nothing here references it.
 
 ### 3. agent-shell: sandbox + elevation tiers
 - Sandbox module: port of sandbox-runner (podman launch + streaming).
@@ -181,7 +181,7 @@ elevated-askpass.
   hitl-gate.service (the trust-by-path step stays; it applies to all of
   them).
 - Rewrite DESIGN.md / README.md for the one-shell surface (flagged STALE
-  there); retire the old bash fence.
+  there).
 
 ## Session scoping
 
@@ -200,5 +200,5 @@ elevated-askpass.
 3. **Sandbox host E2E**: the sandbox tier is untested in the dev
    container (no podman). E2E on the host: provision a Containerfile,
    run `sandbox echo hi`, verify recovery + rc 125 trailer.
-4. **The bash fences**: bin/agent-shell and bin/sandbox-runner stay
-   until the phase 5 install cutover (production still runs on them).
+4. **Old install scripts**: install.sh / uninstall.sh / verify.sh still
+   install the deleted bash fences — stale until the phase 5 rewrite.

@@ -1,7 +1,7 @@
 //! The pen: the default tier. A bwrap fence around the command — the host
 //! as a read-only reference, the project rw at its real path, no network,
 //! $HOME and /root masked. A port of bin/agent-shell (bash); the bwrap
-//! argv order is identical to the tested bash fence.
+//! argv order is as tested.
 //!
 //! Debug: AGENT_SANDBOX_DEBUG_LOG=<file> appends the exact bwrap argv.
 
@@ -55,7 +55,7 @@ pub fn decode_mountpoint(s: &str) -> String {
 }
 
 /// The per-mount-point bwrap flags (the ro-bind list + the tmpfs masks),
-/// in the order the tested bash fence emits them.
+/// in the tested order.
 ///
 /// File mount points (a single file bind-mounted on its own, e.g.
 /// /run/.containerenv in podman) cannot take a directory bind or a tmpfs
@@ -105,7 +105,7 @@ pub fn mount_binds(mountinfo: &str) -> Vec<String> {
         }
         if mp.starts_with("/dev/") || mp.starts_with("/tmp/") || mp.starts_with("/run/") {
             // Fresh tmpfs mask. The /dev/* masks are redundant once --dev
-            // replaces /dev (verified); kept for parity with the bash fence.
+            // replaces /dev (verified).
             binds.push("--tmpfs".into());
             binds.push(mp);
             continue;
@@ -223,7 +223,7 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
             });
     }
 
-    // stderr to a temp file (unbounded, like the bash fence); stdout is
+    // stderr to a temp file (unbounded); stdout is
     // inherited so the harness streams it live.
     let err_path: PathBuf = std::env::temp_dir().join(format!(
         "agent-shell-err-{}-{}",
