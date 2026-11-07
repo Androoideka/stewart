@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# sandbox-provision — the approved, host-side build step (DESIGN.md
+# sandbox-provision — the approved, host-side build step (README
 # "Provisioning"). Usage: sandbox-provision <Containerfile>
 # Builds the image from the file as-is (no injection; the file is never
-# modified), tags it agent-<hash>, and creates the runtime container
+# modified), tags it stewart-<hash>, and creates the runtime container
 # (--network=none, keep-id, project rw at its real path). Rootless podman,
 # no sudo.
 
@@ -25,9 +25,9 @@ PROJECT="$(realpath -- "$(dirname -- "$CF_DIR")")"
 # --- provision -------------------------------------------------------------------
 # Naming (in sync with the sandbox tier of agent-shell).
 HASH="$(printf '%s' "$PROJECT" | sha256sum | cut -c1-12)"
-IMAGE="agent-$HASH"
-CONTAINER="agent-$HASH"
-HOME_DIR="${AGENT_SANDBOX_HOME_ROOT:-$HOME/.cache/agent-sandbox}/$HASH/home"
+IMAGE="stewart-$HASH"
+CONTAINER="stewart-$HASH"
+HOME_DIR="${STEWART_HOME_ROOT:-$HOME/.cache/stewart}/$HASH/home"
 
 log "building $IMAGE (context: $PROJECT, net: slirp4netns)"
 if ! podman build --net slirp4netns -f "$CF" -t "$IMAGE" "$PROJECT"; then

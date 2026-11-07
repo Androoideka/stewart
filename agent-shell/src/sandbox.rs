@@ -1,7 +1,7 @@
 //! The sandbox tier: podman exec into the project's provisioned container
-//! (agent-<sha256(realpath(project))[:12]>). A missing container is
+//! (stewart-<sha256(realpath(project))[:12]>). A missing container is
 //! recovered from the approved image; a missing image fails with the
-//! provisioning flow. Debug: AGENT_SANDBOX_DEBUG_LOG appends the podman argv.
+//! provisioning flow. Debug: STEWART_DEBUG_LOG appends the podman argv.
 
 use std::{
     io::Write,
@@ -27,13 +27,13 @@ pub fn run(project: &Path, command: &str) -> ExitCode {
         }
     };
     let hash = project_hash(Path::new(&project));
-    let name = format!("agent-{hash}");
-    let home_root = std::env::var("AGENT_SANDBOX_HOME_ROOT")
+    let name = format!("stewart-{hash}");
+    let home_root = std::env::var("STEWART_HOME_ROOT")
         .ok()
         .or_else(|| {
             std::env::var("HOME")
                 .ok()
-                .map(|h| format!("{h}/.cache/agent-sandbox"))
+                .map(|h| format!("{h}/.cache/stewart"))
         })
         .unwrap_or_default();
     let home_dir = format!("{home_root}/{hash}/home");
@@ -178,7 +178,7 @@ fn is_running(name: &str) -> bool {
 
 /// Run podman (stdout/stderr inherited); None = podman missing.
 fn podman(args: &[&str]) -> Option<i32> {
-    if let Ok(log) = std::env::var("AGENT_SANDBOX_DEBUG_LOG")
+    if let Ok(log) = std::env::var("STEWART_DEBUG_LOG")
         && !log.is_empty()
     {
         let _ = std::fs::OpenOptions::new()

@@ -1,6 +1,6 @@
 //! The pen: the default tier. A bwrap fence — host ro, project rw at its
 //! real path, no network, $HOME and /root masked.
-//! Debug: AGENT_SANDBOX_DEBUG_LOG=<file> appends the exact bwrap argv.
+//! Debug: STEWART_DEBUG_LOG=<file> appends the exact bwrap argv.
 
 use std::fs;
 use std::io::Write;
@@ -190,7 +190,7 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
         }
     };
 
-    if let Ok(log) = std::env::var("AGENT_SANDBOX_DEBUG_LOG")
+    if let Ok(log) = std::env::var("STEWART_DEBUG_LOG")
         && !log.is_empty()
     {
         let _ = fs::OpenOptions::new()

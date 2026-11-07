@@ -1,4 +1,7 @@
-# agent-sandbox
+# Stewart
+
+Named after Patrick Stewart — a steward looks after what isn't his, and so
+does this.
 
 The sandboxing + host-elevation layer for the agent on this host (CachyOS,
 KDE Plasma, rootless podman). One Rust workspace, three crates:
@@ -43,11 +46,11 @@ code) the shell appends a trailer that teaches the boundary:
 
     [pen] exit 1; read-only host (project rw) — writes outside the project require local or root
 
-Debug: `AGENT_SANDBOX_DEBUG_LOG=<file>` appends the exact bwrap/podman argv.
+Debug: `STEWART_DEBUG_LOG=<file>` appends the exact bwrap/podman argv.
 
 ## The sandbox (the container)
 
-One container per project: `agent-<sha256(realpath(project))[:12]>`,
+One container per project: `stewart-<sha256(realpath(project))[:12]>`,
 `--network=none`, the project rw at the same path, a per-project home dir
 at `/home/agent`, `--userns=keep-id` + `exec --user $(id -u)`. The image
 is built from the project's `.sandbox/Containerfile` — nothing injected;

@@ -70,23 +70,23 @@ run_prov "$P/.sandbox/Containerfile"
 [[ $RC -eq 0 ]] && ok "exit 0" || { bad "exit 0 (rc=$RC: $ERR)"; }
 hasl "$LOG" "build --net slirp4netns -f" && ok "build with slirp" || bad "build line: $(cat "$LOG")"
 hasl "$LOG" "-f $P_REAL/.sandbox/Containerfile" && ok "build file is the agent's file, as-is" || bad "build -f: $(cat "$LOG")"
-hasl "$LOG" "-t agent-$HASH " && ok "image tag" || bad "image tag: $(cat "$LOG")"
+hasl "$LOG" "-t stewart-$HASH " && ok "image tag" || bad "image tag: $(cat "$LOG")"
 hasl "$LOG" "$P_REAL" && ok "build context is the project" || bad "context: $(cat "$LOG")"
-has "$OUT" "image: agent-$HASH" && ok "prints image" || bad "stdout: $OUT"
-has "$OUT" "container: agent-$HASH" && ok "prints container" || bad "stdout: $OUT"
-TAG="$(grep -oE 'agent-[0-9a-f]{12}' <<< "$OUT" | head -1)"
+has "$OUT" "image: stewart-$HASH" && ok "prints image" || bad "stdout: $OUT"
+has "$OUT" "container: stewart-$HASH" && ok "prints container" || bad "stdout: $OUT"
+TAG="$(grep -oE 'stewart-[0-9a-f]{12}' <<< "$OUT" | head -1)"
 [[ -n "$TAG" ]] && ok "tag format" || bad "tag format: $OUT"
 
 n_run=$(grep -c '^run' "$LOG" || true)
 [[ "$n_run" -eq 0 ]] && ok "no install phase (no podman run)" || bad "run calls: $(grep '^run' "$LOG")"
 
 # container creation
-hasl "$LOG" "create --name agent-$HASH" && ok "container create" || bad "create: $(cat "$LOG")"
+hasl "$LOG" "create --name stewart-$HASH" && ok "container create" || bad "create: $(cat "$LOG")"
 hasl "$LOG" "--network=none" && ok "runtime net none" || bad "runtime net"
 hasl "$LOG" "--userns=keep-id" && ok "keep-id" || bad "keep-id"
 hasl "$LOG" '--entrypoint /bin/sh' && ok "create entrypoint" || bad "create entrypoint"
 hasl "$LOG" '-c trap "exit 0" TERM; sleep infinity & wait' && ok "supervisor cmd (trap idiom)" || bad "supervisor"
-hasl "$LOG" "start agent-$HASH" && ok "container start" || bad "start"
+hasl "$LOG" "start stewart-$HASH" && ok "container start" || bad "start"
 
 echo "== full: build failure"
 export MOCK_BUILD_RC=1
