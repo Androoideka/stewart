@@ -1,15 +1,13 @@
 //! The human-in-the-loop approval gate: daemon (session-bus service),
 //! `hitl` CLI.
 //!
-//! Pending requests expire after PENDING_TTL (10 min) instead of being
-//! cancelled on caller death: zbus 5 does not expose the caller's unique
-//! bus name to method implementations, so the gate cannot watch a specific
-//! caller. The Resolved signal (decision `cancelled`) unblocks the waiter.
+//! A request lives exactly as long as its caller: the gate records the
+//! caller's unique bus name at Request and watches the broker's
+//! NameOwnerChanged signal; when the caller disconnects (agent killed,
+//! harness timeout), the request is dropped as `cancelled`. The gate never
+//! times requests out.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Instant};
 
 use elevation_protocol::{Decision, RequestEntry, Status};
 use futures_util::StreamExt;
@@ -19,8 +17,6 @@ use tokio::sync::Mutex;
 use zbus::Connection;
 use zbus::object_server::SignalEmitter;
 
-/// Pending requests older than this expire as `cancelled`.
-pub const PENDING_TTL: Duration = Duration::from_secs(10 * 60);
 const HISTORY_LIMIT: usize = 100;
 
 #[derive(Clone, Debug)]
@@ -29,6 +25,9 @@ pub struct Pending {
     pub summary: String,
     pub detail: String,
     pub created: Instant,
+    /// The caller's unique bus name (":1.42"); the request is dropped when
+    /// that connection dies.
+    pub caller: String,
 }
 
 #[derive(Clone, Debug)]
@@ -109,31 +108,25 @@ impl GateState {
         Some(p)
     }
 
-    /// Expire pending requests past the TTL; returns the Resolved-signal
-    /// triples the caller must emit.
-    pub fn sweep_expired(&mut self) -> Vec<(String, String, String)> {
-        let now = Instant::now();
-        let expired: Vec<String> = self
+    /// Drop every pending request from a disconnected caller; returns the
+    /// Resolved-signal triples the caller must emit.
+    pub fn drop_caller(&mut self, caller: &str) -> Vec<(String, String, String)> {
+        let ids: Vec<String> = self
             .pending
-            .iter()
-            .filter(|(_, p)| now.duration_since(p.created) >= PENDING_TTL)
-            .map(|(id, _)| id.clone())
+            .values()
+            .filter(|p| p.caller == caller)
+            .map(|p| p.id.clone())
             .collect();
-        expired
-            .into_iter()
+        ids.into_iter()
             .filter_map(|id| {
-                self.take(
-                    &id,
-                    Decision::Cancelled,
-                    "expired without a decision (10 min TTL)",
-                )
-                .map(|_| {
-                    (
-                        id,
-                        Decision::Cancelled.as_str().to_string(),
-                        "expired without a decision (10 min TTL)".to_string(),
-                    )
-                })
+                self.take(&id, Decision::Cancelled, "caller disconnected")
+                    .map(|_| {
+                        (
+                            id,
+                            Decision::Cancelled.as_str().to_string(),
+                            "caller disconnected".to_string(),
+                        )
+                    })
             })
             .collect()
     }
@@ -220,13 +213,14 @@ impl Gate {
 
 #[zbus::interface(name = "org.hitl.elevation")]
 impl Gate {
-    async fn request(&self, summary: String, detail: String) -> Result<String, zbus::fdo::Error> {
-        // keep the queue fresh before adding
-        let expired = self.state.lock().await.sweep_expired();
-        for (id, _dec, r) in expired {
-            self.emit_resolved(&id, Decision::Cancelled, &r).await;
-        }
-
+    async fn request(
+        &self,
+        summary: String,
+        detail: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> Result<String, zbus::fdo::Error> {
+        // the caller's unique bus name; present on every real bus call
+        let caller = header.sender().map(|s| s.to_string()).unwrap_or_default();
         let id = {
             let mut s = self.state.lock().await;
             s.next_id += 1;
@@ -238,6 +232,7 @@ impl Gate {
                     summary: summary.clone(),
                     detail: detail.clone(),
                     created: Instant::now(),
+                    caller,
                 },
             );
             id
@@ -247,10 +242,6 @@ impl Gate {
     }
 
     async fn list(&self) -> Result<Vec<RequestEntry>, zbus::fdo::Error> {
-        let expired = self.state.lock().await.sweep_expired();
-        for (id, _dec, r) in expired {
-            self.emit_resolved(&id, Decision::Cancelled, &r).await;
-        }
         Ok(self.state.lock().await.list_entries())
     }
 
@@ -264,7 +255,7 @@ impl Gate {
             .ok_or_else(|| zbus::fdo::Error::Failed(format!("unknown decision: {decision}")))?;
         if decision == Decision::Cancelled {
             return Err(zbus::fdo::Error::Failed(
-                "cancelled is reserved for the gate's TTL".into(),
+                "cancelled is produced by the gate (caller disconnect); use approve|deny".into(),
             ));
         }
         {
@@ -353,13 +344,45 @@ pub async fn action_monitor(
     }
 }
 
-/// TTL sweeper: expires undecided requests even when no method is called.
-pub async fn ttl_sweeper(state: Arc<Mutex<GateState>>, emitter: SignalEmitter<'static>) {
-    let mut interval = tokio::time::interval(Duration::from_secs(30));
-    loop {
-        interval.tick().await;
-        let expired = state.lock().await.sweep_expired();
-        for (id, dec, r) in expired {
+/// Caller-death watch: the broker announces every connection disconnect as
+/// NameOwnerChanged (new owner empty); drop that caller's pending requests.
+pub async fn caller_monitor(
+    connection: Connection,
+    state: Arc<Mutex<GateState>>,
+    emitter: SignalEmitter<'static>,
+) {
+    let rule = match zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")
+        .and_then(|b| b.interface("org.freedesktop.DBus"))
+        .and_then(|b| b.member("NameOwnerChanged"))
+        .map(|b| b.build())
+    {
+        Ok(rule) => rule,
+        Err(e) => {
+            eprintln!("hitl-gate: cannot watch caller connections: {e}");
+            return;
+        }
+    };
+    let Ok(mut stream) = zbus::MessageStream::for_match_rule(rule, &connection, None).await else {
+        eprintln!("hitl-gate: cannot watch caller connections");
+        return;
+    };
+    while let Some(Ok(msg)) = stream.next().await {
+        let Some(sig) = zbus::fdo::NameOwnerChanged::from_message(msg) else {
+            continue;
+        };
+        let Ok(args) = sig.args() else {
+            continue;
+        };
+        // released (new owner empty or absent), not acquired/moved
+        let released = args.new_owner().as_deref().is_none_or(|n| n.is_empty());
+        if !released {
+            continue;
+        }
+        let caller = args.name().to_string();
+        let dropped = state.lock().await.drop_caller(&caller);
+        for (id, dec, r) in dropped {
             let _ = emitter
                 .emit("org.hitl.elevation", "Resolved", &(id, dec, r))
                 .await;
@@ -371,7 +394,7 @@ pub async fn ttl_sweeper(state: Arc<Mutex<GateState>>, emitter: SignalEmitter<'s
 mod tests {
     use super::*;
 
-    fn state_with_pending(id: &str, age: Duration) -> GateState {
+    fn state_with_pending(id: &str, caller: &str) -> GateState {
         let mut s = GateState::new();
         s.next_id = 1;
         s.pending.insert(
@@ -380,15 +403,16 @@ mod tests {
                 id: id.to_string(),
                 summary: "ls".into(),
                 detail: "ls".into(),
-                created: Instant::now() - age,
+                created: Instant::now(),
+                caller: caller.to_string(),
             },
         );
         s
     }
 
     #[test]
-    fn sweep_keeps_fresh_expires_old() {
-        let mut s = state_with_pending("r0001", Duration::from_secs(30));
+    fn drop_caller_removes_only_that_caller() {
+        let mut s = state_with_pending("r0001", ":1.5");
         s.next_id = 2;
         s.pending.insert(
             "r0002".into(),
@@ -396,16 +420,26 @@ mod tests {
                 id: "r0002".into(),
                 summary: "ls".into(),
                 detail: "ls".into(),
-                created: Instant::now() - Duration::from_secs(11 * 60),
+                created: Instant::now(),
+                caller: ":1.9".into(),
             },
         );
-        let expired = s.sweep_expired();
-        assert_eq!(expired.len(), 1);
-        assert_eq!(expired[0].0, "r0002");
-        assert_eq!(expired[0].1, "cancelled");
-        assert!(s.pending.contains_key("r0001"));
+        let dropped = s.drop_caller(":1.5");
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].0, "r0001");
+        assert_eq!(dropped[0].1, "cancelled");
+        assert!(s.pending.contains_key("r0002"));
         assert_eq!(s.history.len(), 1);
         assert_eq!(s.history[0].decision, Decision::Cancelled);
+        assert_eq!(s.history[0].resolve_reason, "caller disconnected");
+    }
+
+    #[test]
+    fn drop_caller_no_match_is_noop() {
+        let mut s = state_with_pending("r0001", ":1.5");
+        assert!(s.drop_caller(":1.9").is_empty());
+        assert!(s.pending.contains_key("r0001"));
+        assert!(s.history.is_empty());
     }
 
     #[test]
@@ -421,6 +455,7 @@ mod tests {
                     summary: "ls".into(),
                     detail: "ls".into(),
                     created: Instant::now(),
+                    caller: ":1.1".into(),
                 },
             );
             s.take(&id, Decision::Approve, "ok");
@@ -433,7 +468,7 @@ mod tests {
 
     #[test]
     fn list_pending_first_then_history() {
-        let mut s = state_with_pending("r0001", Duration::from_secs(5));
+        let mut s = state_with_pending("r0001", ":1.5");
         s.take("r0001", Decision::Deny, "no");
         let entries = s.list_entries();
         assert_eq!(entries.len(), 1);

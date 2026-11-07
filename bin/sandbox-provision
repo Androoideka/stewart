@@ -57,5 +57,10 @@ podman create \
   -c 'trap "exit 0" TERM; sleep infinity & wait' >/dev/null
 podman start "$CONTAINER" >/dev/null
 
+# Re-provisioning leaves the previous image dangling (same tag, new id);
+# nothing else prunes it.
+podman image prune -f >/dev/null
+log "pruned dangling images"
+
 echo "image: $IMAGE"
 echo "container: $CONTAINER"

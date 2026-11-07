@@ -95,11 +95,13 @@ given, else the command truncated; detail = the full command. How a
 request is presented (notification title, body, urgency, timeout) is the
 gate's policy, not the caller's.
 
-It holds pending requests in memory + a bounded history (100), expires
-undecided requests after a 10-minute TTL (zbus 5 does not expose the
-caller's bus name, so TTL instead of caller-death cancellation). The
-session bus is the per-user boundary (/run/user/UID is 0700); no policy
-file.
+A request lives exactly as long as its caller: the gate records the
+caller's unique bus name at `Request` and watches the broker's
+`NameOwnerChanged` signal — when the caller disconnects (agent killed,
+harness timeout), the request is dropped as `cancelled`; while the caller
+waits, it waits. The gate never times requests out. It holds pending
+requests in memory + a bounded history (100). The session bus is the
+per-user boundary (/run/user/UID is 0700); no policy file.
 
 The local/root tiers of agent-shell register the request, block on the
 `Resolved` signal (no timeout), and watch the gate's bus name. On approval
@@ -162,9 +164,10 @@ Binaries (→ ~/.local/bin): agent-shell, hitl-gate, hitl, sudo-askpass.
 - [ ] future pi extension: TUI for hitl requests (the shell is wired via settings.json)
 - [ ] install.sh / uninstall.sh / verify.sh + the settings contract
 
-Open: repo name, TTL vs. background jobs
-(pi-durable's "approve later" vs. the 10-minute TTL), image GC,
-confidential dirs (hardcoded `$HOME`/`/root` in v1).
+Open: pi-durable "approve later" (async tool results — a harness feature),
+image GC for deleted projects (manual prune; live projects prune on
+provision), confidential dirs (hardcoded `$HOME`/`/root` in v1; config
+later).
 
 ## Requirements
 

@@ -13,7 +13,7 @@ pub const INTERFACE: &str = "org.hitl.elevation";
 pub enum Decision {
     Approve,
     Deny,
-    /// Gate-made (TTL expiry); clients cannot resolve with this.
+    /// Gate-made (caller disconnect); clients cannot resolve with this.
     Cancelled,
 }
 
@@ -93,8 +93,8 @@ pub struct Resolution {
     default_path = "/elevation"
 )]
 pub trait Elevation {
-    /// Register a request; returns the id. Pending requests expire after
-    /// the gate's TTL as `cancelled`.
+    /// Register a request; returns the id. The request is dropped as
+    /// `cancelled` when the caller disconnects.
     ///
     /// `summary` is the one-liner shown to the human; `detail` is the full
     /// text of what was requested. Presentation is the gate's policy.
@@ -150,7 +150,7 @@ impl Client {
         Ok(())
     }
 
-    /// Block until the request is resolved (the gate's TTL bounds the wait).
+    /// Block until the request is resolved (the caller's lifetime bounds the wait).
     pub async fn wait_resolved(&self, id: &str) -> anyhow::Result<Resolution> {
         use futures_util::StreamExt;
         let mut stream = self.proxy().await?.receive_resolved().await?;

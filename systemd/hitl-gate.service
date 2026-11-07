@@ -4,8 +4,8 @@
 # systemctl --user enable --now hitl-gate. Linger keeps it up without a login. Broker: the session
 # bus — /run/user/UID is 0700, so the per-user boundary is the bus itself
 # and no policy file is needed. Holds pending requests in memory, receives
-# resolutions, expires undecided requests after a 10-minute TTL. Never runs
-# agent commands.
+# resolutions, drops requests whose caller disconnected. Never runs agent
+# commands.
 
 [Unit]
 Description=Agent approval gate (human-in-the-loop)

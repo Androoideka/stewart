@@ -87,6 +87,7 @@ hasl "$LOG" "--userns=keep-id" && ok "keep-id" || bad "keep-id"
 hasl "$LOG" '--entrypoint /bin/sh' && ok "create entrypoint" || bad "create entrypoint"
 hasl "$LOG" '-c trap "exit 0" TERM; sleep infinity & wait' && ok "supervisor cmd (trap idiom)" || bad "supervisor"
 hasl "$LOG" "start stewart-$HASH" && ok "container start" || bad "start"
+hasl "$LOG" "image prune -f" && ok "prunes dangling images" || bad "prune: $(cat "$LOG")"
 
 echo "== full: build failure"
 export MOCK_BUILD_RC=1

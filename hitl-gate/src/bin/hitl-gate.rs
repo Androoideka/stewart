@@ -1,10 +1,10 @@
-//! The gate daemon: owns org.hitl.elevation on the session bus, expires
-//! undecided requests after the TTL, relays notification actions to
+//! The gate daemon: owns org.hitl.elevation on the session bus, drops
+//! requests whose caller disconnected, relays notification actions to
 //! resolutions. Never runs agent commands.
 use std::sync::Arc;
 
 use elevation_protocol::{BUS_NAME, OBJECT_PATH};
-use hitl_gate::{Gate, GateState, action_monitor, ttl_sweeper};
+use hitl_gate::{Gate, GateState, action_monitor, caller_monitor};
 use tokio::sync::Mutex;
 
 #[tokio::main]
@@ -29,7 +29,7 @@ async fn main() -> anyhow::Result<()> {
         state.clone(),
         emitter.clone(),
     ));
-    tokio::spawn(ttl_sweeper(state.clone(), emitter));
+    tokio::spawn(caller_monitor(connection.clone(), state.clone(), emitter));
 
     eprintln!("hitl-gate: serving {BUS_NAME} at {OBJECT_PATH}");
     std::future::pending::<()>().await;
