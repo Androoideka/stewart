@@ -196,7 +196,7 @@ impl Gate {
         };
         let mut cmd = command.to_string();
         if cmd.len() > 200 {
-            cmd.truncate(200);
+            cmd.truncate(cmd.floor_char_boundary(200));
             cmd.push('…');
         }
         let tier = if root { "root" } else { "local" };

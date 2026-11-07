@@ -60,9 +60,11 @@ pub async fn run(command: &str, root: bool, reason: &str, positional: &[String])
 
 async fn gate_disappeared(conn: &zbus::Connection) {
     let Ok(dbus) = zbus::fdo::DBusProxy::new(conn).await else {
+        std::future::pending::<()>().await;
         return;
     };
     let Ok(mut stream) = dbus.receive_name_owner_changed().await else {
+        std::future::pending::<()>().await;
         return;
     };
     while let Some(msg) = stream.next().await {

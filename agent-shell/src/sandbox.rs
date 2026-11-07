@@ -19,7 +19,14 @@ pub fn run(project: &Path, command: &str) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let hash = project_hash(&project);
+    let project = match project.to_str() {
+        Some(p) => p.to_owned(),
+        None => {
+            eprintln!("sandbox: project path is not valid UTF-8: {project:?}");
+            return ExitCode::from(2);
+        }
+    };
+    let hash = project_hash(Path::new(&project));
     let name = format!("agent-{hash}");
     let home_root = std::env::var("AGENT_SANDBOX_HOME_ROOT")
         .ok()
@@ -76,13 +83,13 @@ pub fn run(project: &Path, command: &str) -> ExitCode {
             "--entrypoint",
             "/bin/sh",
             "-v",
-            &format!("{}:{}:rw", project.display(), project.display()),
+            &format!("{project}:{project}:rw"),
             "-v",
             &format!("{home_dir}:/home/agent:rw"),
             "-e",
             "HOME=/home/agent",
             "-w",
-            project.to_str().unwrap_or("/"),
+            &project,
             &name,
             "-c",
             "trap \"exit 0\" TERM; sleep infinity & wait",
@@ -121,7 +128,7 @@ pub fn run(project: &Path, command: &str) -> ExitCode {
         "--user",
         &uid.to_string(),
         "-w",
-        project.to_str().unwrap_or("/"),
+        &project,
         &name,
         "sh",
         "-c",
