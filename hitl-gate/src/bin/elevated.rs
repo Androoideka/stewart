@@ -84,7 +84,7 @@ fn print_table(entries: &[elevation_protocol::RequestEntry]) {
     }
     println!(
         "{:<8} {:<10} {:<8} {:<5} COMMAND",
-        "ID", "STATUS", "AGE", "SUDO"
+        "ID", "STATUS", "AGE", "ROOT"
     );
     for e in entries {
         let age = format_age(e.age_secs);
@@ -93,7 +93,7 @@ fn print_table(entries: &[elevation_protocol::RequestEntry]) {
             e.id,
             e.status,
             age,
-            if e.sudo { "yes" } else { "-" },
+            if e.root { "yes" } else { "-" },
             truncate(&e.command, 80)
         );
     }

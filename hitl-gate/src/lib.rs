@@ -11,8 +11,10 @@
 //!                      the human (kdialog/zenity), prints the password to
 //!                      stdout.
 //!
-//! The elevation client (request → wait → execute) lives in agent-shell —
-//! the shell's user/sudo tiers are in-process callers of this gate.
+//! The gate is caller-agnostic: any process on the session bus can
+//! register a request and wait for the decision. Today's caller is
+//! agent-shell (its local/root tiers); `elevated` and the pi extension
+//! are surfaces for the human, not callers.
 //!
 //! ## Why TTL instead of caller-death cancellation
 //!
@@ -44,7 +46,7 @@ const HISTORY_LIMIT: usize = 100;
 pub struct Pending {
     pub id: String,
     pub command: String,
-    pub sudo: bool,
+    pub root: bool,
     pub reason: String,
     pub created: Instant,
 }
@@ -53,7 +55,7 @@ pub struct Pending {
 pub struct HistoryEntry {
     pub id: String,
     pub command: String,
-    pub sudo: bool,
+    pub root: bool,
     pub request_reason: String,
     pub decision: Decision,
     pub resolve_reason: String,
@@ -78,7 +80,7 @@ impl GateState {
         RequestEntry {
             id: p.id.clone(),
             command: p.command.clone(),
-            sudo: p.sudo,
+            root: p.root,
             age_secs: p.created.elapsed().as_secs(),
             status: Status::Pending.as_str().to_string(),
         }
@@ -88,7 +90,7 @@ impl GateState {
         RequestEntry {
             id: h.id.clone(),
             command: h.command.clone(),
-            sudo: h.sudo,
+            root: h.root,
             age_secs: h.resolved.elapsed().as_secs(),
             status: match h.decision {
                 Decision::Approve => Status::Approved,
@@ -120,7 +122,7 @@ impl GateState {
             HistoryEntry {
                 id: p.id.clone(),
                 command: p.command.clone(),
-                sudo: p.sudo,
+                root: p.root,
                 request_reason: p.reason.clone(),
                 decision,
                 resolve_reason: reason.to_string(),
@@ -207,7 +209,7 @@ impl Gate {
 
     /// Best-effort desktop notification with Approve/Deny actions. A
     /// missing notification daemon (headless) is not an error.
-    async fn notify(&self, id: &str, command: &str, sudo: bool) {
+    async fn notify(&self, id: &str, command: &str, root: bool) {
         let Ok(proxy) = NotificationsProxy::builder(&self.connection).build().await else {
             return;
         };
@@ -216,7 +218,7 @@ impl Gate {
             cmd.truncate(200);
             cmd.push('…');
         }
-        let tier = if sudo { "sudo" } else { "user" };
+        let tier = if root { "root" } else { "local" };
         let body = format!("{cmd}\n\n{tier} tier — resolve: elevated resolve {id} approve");
         let actions = vec![
             (
@@ -227,14 +229,7 @@ impl Gate {
         ];
         let hints: HashMap<String, zbus::zvariant::Value<'static>> = HashMap::new();
         match proxy
-            .notify(
-                "Agent shell — elevation request",
-                &body,
-                "",
-                actions,
-                hints,
-                0,
-            )
+            .notify("Elevation request", &body, "", actions, hints, 0)
             .await
         {
             Ok(notification_id) => {
@@ -255,7 +250,7 @@ impl Gate {
     async fn request(
         &self,
         command: String,
-        sudo: bool,
+        root: bool,
         reason: String,
     ) -> Result<String, zbus::fdo::Error> {
         // keep the queue fresh before adding
@@ -273,14 +268,14 @@ impl Gate {
                 Pending {
                     id: id.clone(),
                     command: command.clone(),
-                    sudo,
+                    root,
                     reason: reason.clone(),
                     created: Instant::now(),
                 },
             );
             id
         };
-        self.notify(&id, &command, sudo).await;
+        self.notify(&id, &command, root).await;
         Ok(id)
     }
 
@@ -419,7 +414,7 @@ mod tests {
             Pending {
                 id: id.to_string(),
                 command: "ls".into(),
-                sudo: false,
+                root: false,
                 reason: String::new(),
                 created: Instant::now() - age,
             },
@@ -436,7 +431,7 @@ mod tests {
             Pending {
                 id: "r0002".into(),
                 command: "ls".into(),
-                sudo: false,
+                root: false,
                 reason: String::new(),
                 created: Instant::now() - Duration::from_secs(11 * 60),
             },
@@ -461,7 +456,7 @@ mod tests {
                 Pending {
                     id: id.clone(),
                     command: "ls".into(),
-                    sudo: false,
+                    root: false,
                     reason: String::new(),
                     created: Instant::now(),
                 },

@@ -84,7 +84,7 @@ impl Status {
 pub struct RequestEntry {
     pub id: String,
     pub command: String,
-    pub sudo: bool,
+    pub root: bool,
     /// Seconds since the request was registered.
     pub age_secs: u64,
     /// `Status::as_str()`.
@@ -115,10 +115,10 @@ pub struct Resolution {
 )]
 pub trait Elevation {
     /// Register a request; returns a fresh id. The gate records the command,
-    /// the sudo flag, and the reason. Every request is independent — no
+    /// the root flag, and the reason. Every request is independent — no
     /// coalescing. Pending requests expire after the gate's TTL (10 min)
     /// as `cancelled`.
-    async fn request(&self, command: &str, sudo: bool, reason: &str) -> zbus::Result<String>;
+    async fn request(&self, command: &str, root: bool, reason: &str) -> zbus::Result<String>;
 
     /// Pending requests + recent history.
     async fn list(&self) -> zbus::Result<Vec<RequestEntry>>;
@@ -160,8 +160,8 @@ impl Client {
     }
 
     /// Register a request; returns the request id.
-    pub async fn request(&self, command: &str, sudo: bool, reason: &str) -> anyhow::Result<String> {
-        Ok(self.proxy().await?.request(command, sudo, reason).await?)
+    pub async fn request(&self, command: &str, root: bool, reason: &str) -> anyhow::Result<String> {
+        Ok(self.proxy().await?.request(command, root, reason).await?)
     }
 
     /// Pending requests + recent history.

@@ -3,8 +3,8 @@
 //!
 //!     <cmd>                            the pen (default; no approval)
 //!     sandbox <cmd>                    the project's container
-//!     user  [--reason <text>] [--] <cmd>   host, current user (approval)
-//!     sudo  [--reason <text>] [--] <cmd>   host, root (approval)
+//!     local [--reason <text>] [--] <cmd>   host, current user (approval)
+//!     root  [--reason <text>] [--] <cmd>   host, root (approval)
 //!
 //! Only `user`/`sudo` parse options (`--reason`, `--`); any other option
 //! is a grammar error — the tier IS the privilege. In the pen and sandbox
@@ -17,10 +17,10 @@ pub enum Tier {
     Pen,
     /// `sandbox <cmd>`: the project's provisioned container.
     Sandbox,
-    /// `user <cmd>`: the host as the current user, human-approved.
-    User,
-    /// `sudo <cmd>`: the host as root, human-approved + local sudo prompt.
-    Sudo,
+    /// `local <cmd>`: the host as the current user, human-approved.
+    Local,
+    /// `root <cmd>`: the host as root, human-approved + local sudo prompt.
+    Root,
 }
 
 /// A parsed command: tier + the opaque command + the optional reason.
@@ -29,7 +29,7 @@ pub struct Parsed {
     pub tier: Tier,
     /// The command to run, opaque (pipes, redirects, all of it).
     pub command: String,
-    /// The `--reason` text (user/sudo tiers only).
+    /// The `--reason` text (local/root tiers only).
     pub reason: Option<String>,
 }
 
@@ -83,11 +83,11 @@ pub fn parse(input: &str) -> Result<Parsed, GrammarError> {
                 reason: None,
             })
         }
-        "user" | "sudo" => {
-            let tier = if first == "user" {
-                Tier::User
+        "local" | "root" => {
+            let tier = if first == "local" {
+                Tier::Local
             } else {
-                Tier::Sudo
+                Tier::Root
             };
             let usage = format!("usage: {first} [--reason <text>] [--] <command>");
             let mut rest = rest;
@@ -253,72 +253,75 @@ mod tests {
     }
 
     #[test]
-    fn user_and_sudo_basics() {
-        assert_eq!(parse("user make").unwrap(), ok(Tier::User, "make", None));
+    fn local_and_root_basics() {
+        assert_eq!(parse("local make").unwrap(), ok(Tier::Local, "make", None));
         assert_eq!(
-            parse("sudo systemctl restart nginx").unwrap(),
-            ok(Tier::Sudo, "systemctl restart nginx", None)
+            parse("root systemctl restart nginx").unwrap(),
+            ok(Tier::Root, "systemctl restart nginx", None)
         );
-        assert!(parse("user").is_err());
-        assert!(parse("sudo").is_err());
+        assert!(parse("local").is_err());
+        assert!(parse("root").is_err());
     }
 
     #[test]
     fn reason_flag() {
-        let p = parse(r#"user --reason "fix the build" make"#).unwrap();
-        assert_eq!(p, ok(Tier::User, "make", Some("fix the build")));
-        let p = parse("user --reason 'node 22 + deps' sandbox-provision .sandbox/Containerfile")
+        let p = parse(r#"local --reason "fix the build" make"#).unwrap();
+        assert_eq!(p, ok(Tier::Local, "make", Some("fix the build")));
+        let p = parse("local --reason 'node 22 + deps' sandbox-provision .sandbox/Containerfile")
             .unwrap();
         assert_eq!(
             p,
             ok(
-                Tier::User,
+                Tier::Local,
                 "sandbox-provision .sandbox/Containerfile",
                 Some("node 22 + deps")
             )
         );
         let p =
-            parse(r#"sudo --reason "reboot the disk array" mdadm --assemble /dev/md0 /dev/sdb"#)
+            parse(r#"root --reason "reboot the disk array" mdadm --assemble /dev/md0 /dev/sdb"#)
                 .unwrap();
         assert_eq!(
             p,
             ok(
-                Tier::Sudo,
+                Tier::Root,
                 "mdadm --assemble /dev/md0 /dev/sdb",
                 Some("reboot the disk array")
             )
         );
-        let p = parse(r#"user --reason "" true"#).unwrap();
-        assert_eq!(p, ok(Tier::User, "true", Some("")));
-        let p = parse(r"user --reason a\ b make").unwrap();
-        assert_eq!(p, ok(Tier::User, "make", Some("a b")));
+        let p = parse(r#"local --reason "" true"#).unwrap();
+        assert_eq!(p, ok(Tier::Local, "true", Some("")));
+        let p = parse(r"local --reason a\ b make").unwrap();
+        assert_eq!(p, ok(Tier::Local, "make", Some("a b")));
     }
 
     #[test]
     fn dash_dash_terminates_options() {
-        assert_eq!(parse("user -- make").unwrap(), ok(Tier::User, "make", None));
         assert_eq!(
-            parse("user -- -e bash").unwrap(),
-            ok(Tier::User, "-e bash", None)
+            parse("local -- make").unwrap(),
+            ok(Tier::Local, "make", None)
         );
         assert_eq!(
-            parse(r#"user --reason "x" -- -e bash"#).unwrap(),
-            ok(Tier::User, "-e bash", Some("x"))
+            parse("local -- -e bash").unwrap(),
+            ok(Tier::Local, "-e bash", None)
         );
         assert_eq!(
-            parse("sudo -- systemctl list-units").unwrap(),
-            ok(Tier::Sudo, "systemctl list-units", None)
+            parse(r#"local --reason "x" -- -e bash"#).unwrap(),
+            ok(Tier::Local, "-e bash", Some("x"))
+        );
+        assert_eq!(
+            parse("root -- systemctl list-units").unwrap(),
+            ok(Tier::Root, "systemctl list-units", None)
         );
     }
 
     #[test]
     fn unknown_options_are_grammar_errors() {
         for cmd in [
-            "sudo -u root whoami",
-            "sudo -E ls",
-            "user -x ls",
-            "user --weird ls",
-            "sudo --reasonfoo ls",
+            "root -u root whoami",
+            "root -E ls",
+            "local -x ls",
+            "local --weird ls",
+            "root --reasonfoo ls",
         ] {
             let e = parse(cmd).unwrap_err();
             assert!(e.to_string().contains("no options"), "{cmd}: {e}");
@@ -328,9 +331,9 @@ mod tests {
     #[test]
     fn malformed_reason() {
         for cmd in [
-            "user --reason",
-            "user --reason \"unterminated",
-            "user --reason 'unterminated",
+            "local --reason",
+            "local --reason \"unterminated",
+            "local --reason 'unterminated",
         ] {
             assert!(parse(cmd).is_err(), "{cmd}");
         }

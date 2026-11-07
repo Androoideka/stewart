@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-/// stderr patterns that indicate a fence-caused failure (matched regardless
+/// stderr patterns that indicate a pen-caused failure (matched regardless
 /// of exit code — a mid-chain permission failure can end with rc 0).
 const FENCE_PATTERNS: &[&str] = &[
     "Read-only file system",
@@ -188,7 +188,7 @@ pub fn bwrap_argv(
 }
 
 /// Run the command in the pen. Returns the command's exit code (plus the
-/// fence trailer on a fence-caused failure).
+/// pen trailer on a pen-caused failure).
 pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
     let argv = match bwrap_argv(project, command, positional) {
         Ok(argv) => argv,
@@ -267,7 +267,7 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
     eprint!("{stderr}");
 
     // bwrap-level failure (the pen could not start — bwrap's own error
-    // lines, not the command's): a harness error, never a fence trailer.
+    // lines, not the command's): a harness error, never a pen trailer.
     if stderr.lines().any(|l| l.starts_with("bwrap: ")) {
         eprintln!(
             "[pen] bwrap failure — the pen could not start (harness error, not a command failure)"
@@ -283,7 +283,7 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
             );
         } else {
             eprintln!(
-                "[pen] exit {rc}; read-only host (project rw) — writes outside the project require user or sudo"
+                "[pen] exit {rc}; read-only host (project rw) — writes outside the project require local or root"
             );
         }
     }

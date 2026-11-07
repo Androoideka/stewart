@@ -1,4 +1,4 @@
-//! The user/sudo tiers: request → wait for the human's decision → execute.
+//! The local/root tiers: request → wait for the human's decision → execute.
 //!
 //! Exit contract: `0` approved + command rc 0 · `N` approved + command rc N
 //! · `3` denied · `4` cancelled / gate unavailable.
@@ -11,15 +11,15 @@ use std::process::{Command, ExitCode};
 use elevation_protocol::{BUS_NAME, Client, Decision};
 use futures_util::StreamExt;
 
-pub async fn run(command: &str, sudo: bool, reason: &str, positional: &[String]) -> ExitCode {
+pub async fn run(command: &str, root: bool, reason: &str, positional: &[String]) -> ExitCode {
     let client = match Client::connect().await {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("agent-shell: {e:#} — the user/sudo tiers need the gate (hitl-gate)");
+            eprintln!("agent-shell: {e:#} — the local/root tiers need the gate (hitl-gate)");
             return ExitCode::from(4);
         }
     };
-    let id = match client.request(command, sudo, reason).await {
+    let id = match client.request(command, root, reason).await {
         Ok(id) => id,
         Err(e) => {
             eprintln!("agent-shell: {e:#}");
@@ -49,7 +49,7 @@ pub async fn run(command: &str, sudo: bool, reason: &str, positional: &[String])
     };
 
     match decision {
-        Decision::Approve => execute(command, sudo, positional),
+        Decision::Approve => execute(command, root, positional),
         Decision::Deny => {
             eprintln!("agent-shell: request {id} denied — the command did not run");
             ExitCode::from(3)
@@ -82,8 +82,8 @@ async fn gate_disappeared(conn: &zbus::Connection) {
     }
 }
 
-fn execute(command: &str, sudo: bool, positional: &[String]) -> ExitCode {
-    let status = if sudo {
+fn execute(command: &str, root: bool, positional: &[String]) -> ExitCode {
+    let status = if root {
         let askpass = find_askpass();
         eprintln!("agent-shell: approved — running via sudo (the password prompt will appear)");
         let mut cmd = Command::new("sudo");

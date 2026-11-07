@@ -1,6 +1,6 @@
 # Agent Sandbox + Host Elevation — Design
 
-> **STALE — tool surface (superseded):** the sections "The tool surface", "Component map", and all `elevated-bash` / `sandbox`-tool references below describe the previous three-tool design. The current design is ONE shell with sudo-style tier prefixes (bare = fence, `sandbox`, `user`, `sudo`) — see PLAN.md. The fence policy, container/provisioning model, and gate machinery described here are unchanged.
+> **STALE — tool surface (superseded):** the sections "The tool surface", "Component map", and all `elevated-bash` / `sandbox`-tool references below describe the previous three-tool design. The current design is ONE shell with sudo-style tier prefixes (bare = pen, `sandbox`, `local`, `root`) — see PLAN.md. The fence policy, container/provisioning model, and gate machinery described here are unchanged.
 
 Sandboxing and host-elevation layer for pi-bolt (interactive agent) and
 pi-durable (background agent), on one host — CachyOS (Arch-based), KDE

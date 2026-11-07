@@ -18,7 +18,7 @@ fn main() -> ExitCode {
     if !wayland && !x11 {
         eprintln!(
             "elevated-askpass: no display found (WAYLAND_DISPLAY and DISPLAY unset) — \
-             cannot prompt for a password; headless systems cannot use the sudo tier"
+             cannot prompt for a password; headless systems cannot use the root tier"
         );
         return ExitCode::FAILURE;
     }
@@ -29,7 +29,7 @@ fn main() -> ExitCode {
             vec![
                 "--password",
                 "--title",
-                "Agent shell — sudo",
+                "Elevation — root",
                 "--label",
                 prompt.as_str(),
             ],
@@ -38,7 +38,7 @@ fn main() -> ExitCode {
             "zenity",
             vec![
                 "--password",
-                "--title=Agent shell — sudo",
+                "--title=Elevation — root",
                 "--text",
                 prompt.as_str(),
             ],

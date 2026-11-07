@@ -24,29 +24,31 @@ to build, in what order, and what's still open.
     client helpers). The only seam between the projects.
 - Repo name: undecided (the directory is `agent-sandbox` until it's
   chosen). The two project names are settled: `agent-shell`, `hitl-gate`.
-- **The four tiers** (prefix grammar; `pen` and `sandbox` settled by the
-  human, `user` is the recommendation pending veto):
+- **The four tiers** (prefix grammar; all four names settled by the
+  human):
 
   | Command | Tier | Control |
   |---|---|---|
   | `<cmd>` (bare) | **pen**: bwrap — host ro, project rw at real path, no network, $HOME//root masked | the pen (no approval) |
   | `sandbox <cmd>` | the project's provisioned container (podman exec, frozen image) | the approved image (approval at provisioning, not per call) |
-  | `user [--reason <text>] [--] <cmd>` | host, current user, no pen | the human (the gate) |
-  | `sudo [--reason <text>] [--] <cmd>` | host, root, via `sudo -A` + askpass | the human (the gate) + the local sudo prompt |
+  | `local [--reason <text>] [--] <cmd>` | host, current user, no pen | the human (the gate) |
+  | `root [--reason <text>] [--] <cmd>` | host, root, via `sudo -A` + askpass | the human (the gate) + the local sudo prompt |
 
   `--reason` is optional (settled: keep for now, revisit in usage).
-  `user`/`sudo` parse only `--reason` and `--`; any other option is a
+  `local`/`root` parse only `--reason` and `--`; any other option is a
   grammar error (the tier is the privilege). In the pen and sandbox tiers
-  the rest of the string is opaque.
-- **The sudo flow (settled by the human, two-step, folded):** the
-  notification is the approval. When the human approves a sudo request
+  the rest of the string is opaque. The names are the execution context
+  (pen, sandbox, local, root) — deliberately not the mechanism, so the
+  word `sudo` stays typeable inside commands.
+- **The root tier's password flow (settled by the human, two-step, folded):** the
+  notification is the approval. When the human approves a root request
   (notification, TUI, or CLI — including from the phone), the command
   starts and sudo's PAM stack runs: YubiKey presence (touch), then
   `elevated-askpass` shows a `kdialog --password` dialog with the prompt
   and hands the entered PIN to sudo. The human who is approving is
-  presumed present to touch the key and type the PIN. Headless: the sudo
+  presumed present to touch the key and type the PIN. Headless: the root
   tier is unusable (accepted) — askpass fails with a clear error; the
-  user tier is unaffected.
+  local tier is unaffected.
 - Harness-agnostic: any harness that starts `shell -c <command>` in the
   project cwd gets the same surface. Verified against pi's source
   (`packages/coding-agent/src/core/tools/bash.ts`): the spawn is exactly
@@ -66,7 +68,7 @@ to build, in what order, and what's still open.
   or the agent.
 - sudo elevation is local-only (the user's PAM stack is YubiKey presence
   + PIN): askpass carries the PIN, the key must be physically present;
-  phone approval covers non-sudo commands only. That is the design, not a
+  phone approval covers non-root commands only. That is the design, not a
   limitation.
 - D-Bus name: `org.agentsandbox.elevation` (renamed from
   `org.pi.bolt.elevation` — "pi" didn't belong in a harness-agnostic seam).
@@ -77,23 +79,23 @@ to build, in what order, and what's still open.
 - The agent gets **one** shell, not three tools. The harness registers
   `agent-shell` as `shellPath`; no sandbox / elevated-bash tool
   registrations exist anymore.
-- **Tier selection is a command prefix** (`user`, `sudo`, `sandbox`),
+- **Tier selection is a command prefix** (`local`, `root`, `sandbox`),
   parsed by a strict grammar. The grammar rejects options that look like
   tier options in the pen/sandbox tiers: `foo --reason bar` is a command,
-  `sudo -u root x` is a grammar error.
+  `root -u root x` is a grammar error.
 - **The elevation client moves into agent-shell.** No waiter binary:
   request → wait → execute is one in-process code path. The harness's
   SIGKILL of the shell's process group cancels the wait, and the gate
   cancels the request on the bus disconnect.
 - **The gate daemon owns all human surfaces.** Desktop notification on
   request; the TUI extension and `elevated` CLI resolve via D-Bus.
-- **The askpass bridge is folded into the sudo flow.** Approving a sudo
+- **The askpass bridge is folded into the root flow.** Approving a root
   request starts the command; the local sudo prompt (askpass → kdialog)
   is the second step of the same interaction.
 - The pen has the tested fence semantics
   (mountinfo-derived ro-binds, fuse/`/dev`/`/tmp`/`/run` masking, $HOME
-  and /root masked, unbounded stderr, trailer on fence-caused failure).
-  Pen trailer: `…require user or sudo`.
+  and /root masked, unbounded stderr, trailer on pen-caused failure).
+  Pen trailer: `…require local or root`.
 
 ## Workspace layout
 

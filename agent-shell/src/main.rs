@@ -9,8 +9,8 @@
 //! Tiers:
 //!   <command>                          the pen (bwrap; no approval)
 //!   sandbox <command>                  the project's provisioned container
-//!   user  [--reason <text>] [--] <c>   the host, current user (the gate)
-//!   sudo  [--reason <text>] [--] <c>   the host, root (the gate + sudo)
+//!   local [--reason <text>] [--] <c>   the host, current user (the gate)
+//!   root  [--reason <text>] [--] <c>   the host, root (the gate + sudo)
 //!
 //! Abort semantics: the harness SIGKILLs the shell's process group; the
 //! shell is the group leader and bwrap is its child, so the pen dies with
@@ -18,8 +18,8 @@
 //! request on the disconnect.
 
 mod elevation;
-mod fence;
 mod grammar;
+mod pen;
 mod sandbox;
 
 use std::process::ExitCode;
@@ -52,16 +52,16 @@ fn main() -> ExitCode {
     };
 
     match parsed.tier {
-        grammar::Tier::Pen => fence::run(&project, &parsed.command, positional),
+        grammar::Tier::Pen => pen::run(&project, &parsed.command, positional),
         grammar::Tier::Sandbox => sandbox::run(&project, &parsed.command),
-        grammar::Tier::User | grammar::Tier::Sudo => {
-            let sudo = parsed.tier == grammar::Tier::Sudo;
+        grammar::Tier::Local | grammar::Tier::Root => {
+            let root = parsed.tier == grammar::Tier::Root;
             let reason = parsed.reason.clone().unwrap_or_default();
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .expect("tokio runtime");
-            rt.block_on(elevation::run(&parsed.command, sudo, &reason, positional))
+            rt.block_on(elevation::run(&parsed.command, root, &reason, positional))
         }
     }
 }
