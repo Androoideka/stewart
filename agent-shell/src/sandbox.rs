@@ -177,14 +177,14 @@ fn is_running(name: &str) -> bool {
 /// Run podman with stdout/stderr inherited; returns the exit code.
 /// None = podman itself failed to start (missing/broken).
 fn podman(args: &[&str]) -> Option<i32> {
-    if let Ok(log) = std::env::var("AGENT_SANDBOX_DEBUG_LOG") {
-        if !log.is_empty() {
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&log)
-                .and_then(|mut f| writeln!(f, "podman {}", args.join(" ")));
-        }
+    if let Ok(log) = std::env::var("AGENT_SANDBOX_DEBUG_LOG")
+        && !log.is_empty()
+    {
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .and_then(|mut f| writeln!(f, "podman {}", args.join(" ")));
     }
     Command::new("podman")
         .args(args)

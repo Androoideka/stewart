@@ -153,10 +153,10 @@ impl Client {
     }
 
     async fn proxy(&self) -> anyhow::Result<ElevationProxy<'_>> {
-        Ok(ElevationProxy::builder(&self.connection)
+        ElevationProxy::builder(&self.connection)
             .build()
             .await
-            .map_err(|e| anyhow::anyhow!("elevation gate unavailable on the session bus: {e}"))?)
+            .map_err(|e| anyhow::anyhow!("elevation gate unavailable on the session bus: {e}"))
     }
 
     /// Register a request; returns the request id.

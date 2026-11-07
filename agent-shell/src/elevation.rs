@@ -113,13 +113,12 @@ fn execute(command: &str, sudo: bool, positional: &[String]) -> ExitCode {
 /// elevated-askpass, preferring the directory this binary was started from
 /// (cargo install puts both in the same directory), then PATH.
 fn find_askpass() -> String {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join("elevated-askpass");
-            if candidate.is_file() {
-                return candidate.to_string_lossy().to_string();
-            }
-        }
+    let in_bin_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("elevated-askpass")))
+        .filter(|p| p.is_file());
+    match in_bin_dir {
+        Some(p) => p.to_string_lossy().to_string(),
+        None => "elevated-askpass".to_string(),
     }
-    "elevated-askpass".to_string()
 }

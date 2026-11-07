@@ -453,7 +453,7 @@ mod tests {
     #[test]
     fn take_records_history_and_bounded() {
         let mut s = GateState::new();
-        for i in 0..(HISTORY_LIMIT + 10) {
+        for _ in 0..(HISTORY_LIMIT + 10) {
             s.next_id += 1;
             let id = format!("r{:04}", s.next_id);
             s.pending.insert(

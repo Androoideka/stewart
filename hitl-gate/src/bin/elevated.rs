@@ -83,8 +83,8 @@ fn print_table(entries: &[elevation_protocol::RequestEntry]) {
         return;
     }
     println!(
-        "{:<8} {:<10} {:<8} {:<5} {}",
-        "ID", "STATUS", "AGE", "SUDO", "COMMAND"
+        "{:<8} {:<10} {:<8} {:<5} COMMAND",
+        "ID", "STATUS", "AGE", "SUDO"
     );
     for e in entries {
         let age = format_age(e.age_secs);

@@ -78,7 +78,7 @@ pub fn mount_binds(mountinfo: &str) -> Vec<String> {
             .and_then(|i| fields.get(i + 1))
             .copied()
             .unwrap_or("");
-        if seen.iter().any(|s| *s == mp) {
+        if seen.contains(&mp) {
             continue;
         }
         seen.push(mp.clone());
@@ -164,11 +164,11 @@ pub fn bwrap_argv(
     argv.push("/tmp".into());
     argv.push("--tmpfs".into());
     argv.push("/run".into());
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.is_empty() {
-            argv.push("--tmpfs".into());
-            argv.push(home);
-        }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        argv.push("--tmpfs".into());
+        argv.push(home);
     }
     argv.push("--tmpfs".into());
     argv.push("/root".into());
@@ -198,29 +198,29 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
         }
     };
 
-    if let Ok(log) = std::env::var("AGENT_SANDBOX_DEBUG_LOG") {
-        if !log.is_empty() {
-            let _ = fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&log)
-                .and_then(|mut f| {
-                    writeln!(
-                        f,
-                        "agent-shell project={} command={}",
-                        project.to_string_lossy(),
-                        command
-                    )?;
-                    writeln!(
-                        f,
-                        "{}",
-                        argv.iter()
-                            .map(|s| shquote(s))
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    )
-                });
-        }
+    if let Ok(log) = std::env::var("AGENT_SANDBOX_DEBUG_LOG")
+        && !log.is_empty()
+    {
+        let _ = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .and_then(|mut f| {
+                writeln!(
+                    f,
+                    "agent-shell project={} command={}",
+                    project.to_string_lossy(),
+                    command
+                )?;
+                writeln!(
+                    f,
+                    "{}",
+                    argv.iter()
+                        .map(|s| shquote(s))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+            });
     }
 
     // stderr to a temp file (unbounded, like the bash fence); stdout is
@@ -299,11 +299,11 @@ fn rc_of(status: &std::process::ExitStatus) -> i32 {
     }
     #[cfg(unix)]
     {
-        return 128 + status.signal().unwrap_or(9);
+        128 + status.signal().unwrap_or(9)
     }
     #[cfg(not(unix))]
     {
-        return 1;
+        1
     }
 }
 
