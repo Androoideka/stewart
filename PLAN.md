@@ -127,7 +127,7 @@ elevated-askpass.
   pen's own tmpfs). Also added DNS-failure patterns (curl/python) to the
   trailer heuristics in both.
 
-### 2. hitl-gate project
+### 2. hitl-gate project   [DONE]
 - hitl-gate daemon: owns the bus name; in-memory pending + bounded
   history; cancels a request when its caller's connection dies
   (NameOwnerChange on the unique name); desktop notification on Request
@@ -138,6 +138,27 @@ elevated-askpass.
   headless → clear error, non-zero exit so sudo fails cleanly).
 - Tests: state machine, caller-death cancellation, history bound,
   interface contract (private session bus in the dev container).
+- zbus 5 shapes (differ from the 3.x-era docs): `#[interface]` on the
+  service impl, `#[proxy]` on the client trait, async `build()`,
+  `fdo::Error` for interface errors, signal fns take the emitter first and
+  return `zbus::Result<()>`.
+- E2E on a private session bus: request → notification attempt (headless
+  degrades to a log line) → resolve → cross-process Resolved signal
+  unblocks the waiting client.
+
+### 3. agent-shell: sandbox + elevation tiers   [DONE]
+- Sandbox module: port of sandbox-runner (podman launch + streaming).
+  Untestable in the dev container (no podman) — E2E on the host (open).
+- Elevation module: Request → block on Resolved → execute directly
+  (user tier) or via `sudo -A` with SUDO_ASKPASS=elevated-askpass
+  (sudo tier); exit contract 0/N/3/4; watch the gate's bus name.
+- E2E on a private session bus: user approve (rc 0, command ran), user
+  deny (rc 3, did not run), sudo contract (argv `-A bash -c <cmd>`,
+  askpass found next to the binary, prompt attempted, headless fails
+  cleanly), gate death while waiting (rc 4 fast-fail).
+- Deletions: bin/agent-shell (bash), bin/sandbox-runner (bash) — deferred
+  to the phase 5 install cutover so the production harness keeps working
+  on the bash fence until the Rust one is installed.
 
 ### 3. agent-shell: sandbox + elevation tiers
 - Sandbox module: port of sandbox-runner (podman launch + streaming).
@@ -173,11 +194,11 @@ elevated-askpass.
 ## Open items
 
 1. **Repo name**: undecided (the directory is agent-sandbox until it is).
-4. **Hygiene**: rustfmt/clippy are not installed for the toolchain and
-   cannot be fetched (no network in the container; `fetch` is Arch
-   packages only). Code is hand-formatted, zero warnings. Install the
-   components on the host when convenient.
-2. **`user` tier name**: recommended, pending the human's veto.
-3. **Confidential dirs**: the pen masks $HOME and /root (hardcoded,
+2. **Confidential dirs**: the pen masks $HOME and /root (hardcoded,
    verified on this host). Generalize to a configurable list later?
    v1: keep hardcoded.
+3. **Sandbox host E2E**: the sandbox tier is untested in the dev
+   container (no podman). E2E on the host: provision a Containerfile,
+   run `sandbox echo hi`, verify recovery + rc 125 trailer.
+4. **The bash fences**: bin/agent-shell and bin/sandbox-runner stay
+   until the phase 5 install cutover (production still runs on them).
