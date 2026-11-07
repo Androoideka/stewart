@@ -1,11 +1,11 @@
 # agent-sandbox
 
-The sandboxing + host-approval layer for the agent on this host (CachyOS,
+The sandboxing + host-elevation layer for the agent on this host (CachyOS,
 KDE Plasma, rootless podman). One Rust workspace, three crates:
 
-- **agent-shell** — the shell: tier router + pen + sandbox + approval flow, all in-process
+- **agent-shell** — the shell: tier router + pen + sandbox + elevation, all in-process
 - **hitl-gate** — the approval gate: daemon + `hitl` CLI
-- **hitl-protocol** — the shared D-Bus contract
+- **elevation-protocol** — the shared D-Bus contract
 
 ## The shell surface
 
@@ -73,8 +73,7 @@ image is a re-provision.
 ## The gate
 
 `hitl-gate` is a user systemd service on the session bus
-(`org.hitl.elevation`, path `/elevation` — provisional name, one constant
-in the protocol crate). It is a consent layer, not an enforcement layer:
+(`org.hitl.elevation`, path `/elevation` ; the names live in the protocol crate). It is a consent layer, not an enforcement layer:
 it registers a described action, shows it to the human, records the
 decision, and never runs anything. The binding between what was described
 and what happens is the caller's responsibility — for agent-shell it is
@@ -131,11 +130,11 @@ count 10,000); on init a local identity is set.
 ## Layout
 
     Cargo.toml           workspace
-    hitl-protocol/       the D-Bus contract + client
-    agent-shell/         the shell (router, pen, sandbox, approval, sudo-askpass)
+    elevation-protocol/  the D-Bus contract + client
+    agent-shell/         the shell (router, pen, sandbox, elevation, sudo-askpass)
     hitl-gate/           the gate (daemon, hitl CLI)
     systemd/             hitl-gate.service (user unit)
-    pi/                  the extension (TS) + pi settings
+    pi/                  pi settings (shellPath → agent-shell)
     bin/                 pishi (launcher), sandbox-provision (host-side)
 
 Binaries (→ ~/.local/bin): agent-shell, hitl-gate, hitl, sudo-askpass.
@@ -154,13 +153,13 @@ Binaries (→ ~/.local/bin): agent-shell, hitl-gate, hitl, sudo-askpass.
 ## Status
 
 - [x] workspace + protocol + grammar + pen (E2E in the dev container)
-- [x] hitl-gate (daemon, CLI, askpass; E2E on a private session bus)
+- [x] hitl-gate (daemon, CLI; E2E on a private session bus)
 - [x] sandbox + local/root tiers in agent-shell (E2E on a private session bus)
 - [ ] sandbox tier E2E on the host (no podman in the dev container)
-- [ ] the pi extension: TUI approval (the old tool registrations go)
+- [ ] future pi extension: TUI for hitl requests (the shell is wired via settings.json)
 - [ ] install.sh / uninstall.sh / verify.sh + the settings contract
 
-Open: repo name + D-Bus name (provisional), TTL vs. background jobs
+Open: repo name, TTL vs. background jobs
 (pi-durable's "approve later" vs. the 10-minute TTL), image GC,
 confidential dirs (hardcoded `$HOME`/`/root` in v1).
 

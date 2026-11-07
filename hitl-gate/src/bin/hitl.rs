@@ -5,7 +5,7 @@
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use hitl_protocol::{Client, Decision};
+use elevation_protocol::{Client, Decision};
 
 #[derive(Parser)]
 #[command(name = "hitl", about = "List and resolve requests at the hitl gate")]
@@ -74,7 +74,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn print_table(entries: &[hitl_protocol::RequestEntry]) {
+fn print_table(entries: &[elevation_protocol::RequestEntry]) {
     if entries.is_empty() {
         println!("no requests");
         return;

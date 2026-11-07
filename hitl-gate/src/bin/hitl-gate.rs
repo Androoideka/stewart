@@ -3,8 +3,8 @@
 //! resolutions. Never runs agent commands.
 use std::sync::Arc;
 
+use elevation_protocol::{BUS_NAME, OBJECT_PATH};
 use hitl_gate::{Gate, GateState, action_monitor, ttl_sweeper};
-use hitl_protocol::{BUS_NAME, OBJECT_PATH};
 use tokio::sync::Mutex;
 
 #[tokio::main]

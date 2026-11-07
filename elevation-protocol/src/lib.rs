@@ -1,4 +1,4 @@
-//! The shared D-Bus contract for the hitl gate (bus name, path,
+//! The shared D-Bus contract for the gate (bus name, path,
 //! interface, client).
 
 use serde::{Deserialize, Serialize};

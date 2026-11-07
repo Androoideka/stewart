@@ -2,7 +2,7 @@
 //!
 //! Run inside a session bus with the gate running; resolve from another
 //! process (hitl CLI) while this blocks.
-use hitl_protocol::Client;
+use elevation_protocol::Client;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

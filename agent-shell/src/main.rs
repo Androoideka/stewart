@@ -6,7 +6,7 @@
 //! leader, so the pen dies with it and the gate connection closes — the
 //! request is cancelled.
 
-mod approval;
+mod elevation;
 mod grammar;
 mod pen;
 mod sandbox;
@@ -50,7 +50,7 @@ fn main() -> ExitCode {
                 .enable_all()
                 .build()
                 .expect("tokio runtime");
-            rt.block_on(approval::run(&parsed.command, root, &reason, positional))
+            rt.block_on(elevation::run(&parsed.command, root, &reason, positional))
         }
     }
 }

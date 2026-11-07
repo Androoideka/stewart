@@ -1,6 +1,6 @@
 [package]
-name = "hitl-protocol"
-description = "Shared D-Bus contract for the hitl gate"
+name = "elevation-protocol"
+description = "Shared D-Bus contract for the gate"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

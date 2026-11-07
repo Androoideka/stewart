@@ -10,7 +10,7 @@ name = "sudo-askpass"
 path = "src/bin/sudo-askpass.rs"
 
 [dependencies]
-hitl-protocol = { path = "../hitl-protocol" }
+elevation-protocol = { path = "../elevation-protocol" }
 anyhow = { workspace = true }
 zbus = { workspace = true }
 tokio = { workspace = true }

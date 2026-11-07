@@ -5,8 +5,8 @@
 
 use std::process::{Command, ExitCode};
 
+use elevation_protocol::{BUS_NAME, Client, Decision};
 use futures_util::StreamExt;
-use hitl_protocol::{BUS_NAME, Client, Decision};
 
 pub async fn run(command: &str, root: bool, reason: &str, positional: &[String]) -> ExitCode {
     let client = match Client::connect().await {

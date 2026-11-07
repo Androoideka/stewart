@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use elevation_protocol::{Decision, RequestEntry, Status};
 use futures_util::StreamExt;
-use hitl_protocol::{Decision, RequestEntry, Status};
 use std::collections::HashMap;
 use tokio::sync::Mutex;
 
