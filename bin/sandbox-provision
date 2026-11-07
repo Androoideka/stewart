@@ -23,7 +23,7 @@ CF_DIR="$(dirname -- "$CF")"
 PROJECT="$(realpath -- "$(dirname -- "$CF_DIR")")"
 
 # --- provision -------------------------------------------------------------------
-# Naming (in sync with sandbox-runner).
+# Naming (in sync with the sandbox tier of agent-shell).
 HASH="$(printf '%s' "$PROJECT" | sha256sum | cut -c1-12)"
 IMAGE="agent-$HASH"
 CONTAINER="agent-$HASH"

@@ -1,7 +1,6 @@
 //! The pen: the default tier. A bwrap fence around the command — the host
 //! as a read-only reference, the project rw at its real path, no network,
-//! $HOME and /root masked. A port of bin/agent-shell (bash); the bwrap
-//! argv order is as tested.
+//! $HOME and /root masked.
 //!
 //! Debug: AGENT_SANDBOX_DEBUG_LOG=<file> appends the exact bwrap argv.
 

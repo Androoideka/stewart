@@ -1,54 +1,50 @@
 # Agent Sandbox + Host Elevation — Design
 
-> **STALE — tool surface (superseded):** the sections "The tool surface", "Component map", and all `elevated-bash` / `sandbox`-tool references below describe the previous three-tool design. The current design is ONE shell with sudo-style tier prefixes (bare = pen, `sandbox`, `local`, `root`) — see PLAN.md. The fence policy, container/provisioning model, and gate machinery described here are unchanged.
-
 Sandboxing and host-elevation layer for pi-bolt (interactive agent) and
 pi-durable (background agent), on one host — CachyOS (Arch-based), KDE
-Plasma, x86-64, rootless podman. The agent's `bash` tool runs in a
-bubblewrap fence on the host: the host as read-only reference, the project
-rw, no network. A per-project container is an add-on the agent provisions
-on demand — from the agent's own Containerfile, human-approved, frozen at
-build time — for toolchains and builds. A third tool reaches the host with
-full access, human-gated.
+Plasma, x86-64, rootless podman. The agent's entire action surface is one
+shell (`agent-shell`), started by the harness as `agent-shell -c
+<command>` with cwd = the project. The privilege tier is an optional
+command prefix: bare commands run in the **pen** (a bubblewrap fence: the
+host as read-only reference, the project rw, no network), `sandbox` runs
+in the project's provisioned container, and `local`/`root` reach the real
+host — human-gated.
 
-**pi-bolt** (interactive): elevation calls block the tool call with a
-synchronous waiter, bounded by pi-bolt's mandatory tool timeout (timeout
-kills the waiter → the gate cancels the request). **pi-durable**
-(background): elevation calls are spawned as runtime jobs that run the
-waiter (asynchronous, no deadline); the request lives as long as the job.
-Both embed the same pi-agent runtime; this design is product-agnostic.
+A per-project container is an add-on the agent provisions on demand — from
+the agent's own Containerfile, human-approved, frozen at build time — for
+toolchains and builds.
 
-This repo is pure setup + glue (interpreted shell + TypeScript, nothing to
-compile). The gate's source lives in `gate/` (Rust, one crate, multiple
-binaries); CI builds release binaries from it, and install.sh takes the
-latest release, checksum-verified — it never compiles.
+**pi-bolt** (interactive): an elevation tier blocks the tool call until
+the human decides; if the harness's tool timeout fires, the shell's
+process group is SIGKILLed, the D-Bus connection closes, and the request
+expires. **pi-durable** (background): the same, as a runtime job — the
+request lives as long as the job. Both embed the same pi-agent runtime;
+this design is product-agnostic.
 
-## The tool surface
+This repo is the Rust workspace — `agent-shell`, `hitl-gate`,
+`elevation-protocol` — plus the host-side glue (`pishi`,
+`sandbox-provision`).
 
-The agent's entire action surface is exactly three harness tools — and all
-three are paths to a shell. There is no other channel to the host or the
-container — no in-container clients, no sockets, no magic command names:
+## The shell surface
 
-| Tool | What it is | Where it runs | Control |
+The agent's entire action surface is exactly one harness tool — a path to
+a shell. There is no other channel to the host or the container — no
+in-container clients, no sockets, no magic command names:
+
+| Command | Tier | Where it runs | Control |
 |---|---|---|---|
-| `bash` | the fenced host shell (the default one, just called `bash` in pi) | the host, inside a bwrap fence | the fence (no approval) |
-| `sandbox` | the container shell | the project's container, via podman exec | the container's isolation + the approved image |
-| `elevated-bash` | the unfenced host shell | the host, as the user — or via sudo if the flag is set | the human (the gate) |
+| `<cmd>` (bare) | **pen** | the host, inside a bwrap fence | the pen (no approval) |
+| `sandbox <cmd>` | the container | the project's container, via podman exec | the container's isolation + the approved image |
+| `local [--reason <text>] [--] <cmd>` | the host, current user | the host, unfenced | the human (the gate) |
+| `root [--reason <text>] [--] <cmd>` | the host, root | the host, unfenced, via sudo | the human (the gate) + the local sudo prompt |
 
-Parameters: `bash { command }` (the built-in tool, unchanged in shape);
-`sandbox { command }`; `elevated-bash { command, sudo, reason }` — `sudo`
-is a boolean flag (default false): when true, the approved command runs via
-sudo and the human's password is supplied through askpass. `reason` is a
-one-line justification shown in the notification.
-
-Wiring: `bash` is the built-in tool with `shellPath` → agent-shell (the
-fence). `sandbox` and `elevated-bash` are registered by a pi extension
-(installed into the agent directory's `extensions/`); each tool's
-`execute()` spawns the corresponding host-side runner and streams its
-output back — the extension is a thin adapter. The standard host file
-tools (`read`, `edit`, `write`, `grep`, `find`, `ls`) are **not active**
-(`defaultTools: ["bash"]`) — every byte the agent touches goes through one
-of the three tools.
+Wiring: the tool is the built-in `bash` with `shellPath` → agent-shell.
+`local`/`root` parse only `--reason` and `--`; any other option is a
+grammar error (the tier is the privilege). In the pen and sandbox tiers
+the rest of the string is opaque. The standard host file tools (`read`,
+`edit`, `write`, `grep`, `find`, `ls`) are **not active**
+(`defaultTools: ["bash"]`) — every byte the agent touches goes through the
+shell.
 
 ## Core principles
 
@@ -56,50 +52,52 @@ of the three tools.
   duplicate what bash already does (cat, redirects, sed), so they are not
   active. The shell is the universal tool, and the agent's world is
   shell-shaped.
-- **Fence = default execution context.** `bash` lands in the fence: fast,
-  stateless, no daemon. Light work — text, git, organization, running what
-  the host already has — never needs a container.
+- **Pen = default execution context.** A bare command lands in the pen:
+  fast, stateless, no daemon. Light work — text, git, organization,
+  running what the host already has — never needs a container.
 - **Container = opt-in, provisioned, frozen.** Built from the agent's own
   Containerfile, human-approved, then frozen: no runtime installs, no
   drift. An environment change is a Containerfile change, which is a new
   approval.
-- **Host = read-only reference, except the project.** Writes require
-  `elevated-bash`.
-- **The agent's autonomous network surface is zero.** No tool reaches the
+- **Host = read-only reference, except the project.** Writes outside the
+  project require the `local` or `root` tier.
+- **The agent's autonomous network surface is zero.** No tier reaches the
   network. The only networked moment in the system is the approved,
   host-side image build (outbound-only, by default).
 - **Elevation = human-gated, always visible.** Every host write, every
-  sudo, and every provisioning crosses the gate. The notification shows
-  the exact command and the agent's reason — for provisioning, the command
-  names the Containerfile the human reads. That display is the check.
-- **A request lives exactly as long as its caller.** When the caller dies
-  — timeout, job kill, crash — the gate cancels the request. There is no
-  such thing as a stale pending request you can resolve later.
-- **The fences don't nest.** Each tool is its own crossing; an approved
-  command runs with no fence at all — the approval is the control.
+  root command, and every provisioning crosses the gate. The notification
+  shows the exact command and the agent's reason — for provisioning, the
+  command names the Containerfile the human reads. That display is the
+  check.
+- **A request dies with its caller.** When the caller dies — timeout, job
+  kill, crash — the request expires. There is no such thing as a stale
+  pending request you can resolve later.
+- **The pen doesn't nest.** Each call is its own crossing; an approved
+  command runs unfenced — the approval is the control.
 
 ## Component map
 
 ```
 pi-bolt / pi-durable (pi-agent runtime)
-  │  tools: bash | sandbox | elevated-bash
+  │  one tool: bash → shellPath → agent-shell (Rust)
   │  session start: the launcher runs the project guard, then execs pi-bolt
   ▼
 host (CachyOS, rootless podman)
-  ├─ bash tool ──shellPath──► agent-shell (bash) ──► bwrap
-  │                               (ro host, rw project, no net, $HOME masked)
-  ├─ sandbox tool ──► sandbox-runner (bash) ──► podman exec ──► container agent-<hash>
-  │                                                          (image agent-<hash>, --network=none)
-  └─ elevated-bash tool ► elevation-waiter (Rust) ──► D-Bus (session bus) ──► elevation-gate
-                                                                   │
-                         desktop notification ◄────────────────────┘
-                         resolve: notification action, or `elevated` CLI
+  ├─ pen tier ──► bwrap
+  │               (ro host, rw project, no net, $HOME//root masked)
+  ├─ sandbox tier ──► podman exec ──► container agent-<hash>
+  │                                (image agent-<hash>, --network=none)
+  └─ local/root tier ──► D-Bus (session bus) ──► hitl-gate
+                                             │
+            desktop notification ◄──────────┘
+            resolve: notification action, or `elevated` CLI
+            root: on approval → sudo -A + elevated-askpass (kdialog)
 
 provisioning (on demand, human-approved):
   agent writes .sandbox/Containerfile (in the project)
-  agent links the baked dep dirs into the project (symlinks, in the fence)
-  agent: elevated-bash { command: "sandbox-provision .sandbox/Containerfile", reason }
-  sandbox-provision (bash, host-side; networked during the build only)
+  agent links the baked dep dirs into the project (symlinks, in the pen)
+  agent: local --reason "…" sandbox-provision .sandbox/Containerfile
+  sandbox-provision (host-side; networked during the build only)
     └─ podman build --net slirp4netns ──► image agent-<hash> (toolchain + deps at /deps)
 ```
 
@@ -122,18 +120,18 @@ The guard only gates *auto*-init: a manual `git init` makes it a work
 tree, which is always allowed. On init, set a local identity
 (`user.name`/`user.email`, default `pi-agent` / `agent@localhost`) so
 agent commits have an author. A session started without the guard degrades
-gracefully: the agent can `git init` itself in the fence (the project is
+gracefully: the agent can `git init` itself in the pen (the project is
 rw).
 
-## The fence (the bash tool)
+## The pen (the default tier)
 
-The `bash` tool → `agent-shell` (bash) — the fence itself. pi starts the
+The pen is the default tier of agent-shell. The harness starts the
 configured shellPath as `agent-shell -c <command>` with cwd = the project;
 the project is resolved from the cwd (realpath first), and user `!`/`!!`
-commands use the same resolved shell — they land in the fence too. The
+commands use the same resolved shell — they land in the pen too. The
 command runs as `bash -c <command>` inside the bwrap namespace — the
 agent's exact command (pipes, redirects, all of it) is interpreted by the
-shell inside the fence; the runner never re-parses it.
+shell inside the pen; the shell never re-parses it.
 
 Policy (hardcoded):
 
@@ -145,31 +143,31 @@ Policy (hardcoded):
   data disks) — `--ro-bind / /` plus every real mount point found in
   `/proc/self/mountinfo` (data disks, etc.) bound ro at its real path.
   The mountinfo scan is load-bearing on this host: `/home` is a separate
-  btrfs subvolume, so a bare `--ro-bind / /` gives the fence an *empty*
+  btrfs subvolume, so a bare `--ro-bind / /` gives the pen an *empty*
   /home (verified). Excluded from the ro bind list:
   - `/tmp` — replaced by a fresh writable `--tmpfs /tmp` (a separate tmpfs
     on this host; read-only would break every tool that needs temp space);
   - `/run*` — the podman, D-Bus, Wayland and ssh-agent sockets live in
-    `/run/user/1000`; a "no net" fence that can reach them has a host
+    `/run/user/1000`; a "no net" pen that can reach them has a host
     control channel. Security, not just function;
   - pseudo-filesystems: sysfs, cgroup2, devpts, tracefs, securityfs, …
 - `--unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup
-  --unshare-net` (fully isolated; no network in the fence);
+  --unshare-net` (fully isolated; no network in the pen);
 - user: the caller's own uid — bwrap's unprivileged user namespace maps it
   into the namespace; no setuid binary anywhere in the system.
 
-The fence is **stateless**: the project rw at its real path plus a fresh
+The pen is **stateless**: the project rw at its real path plus a fresh
 `/tmp` per command, and nothing else persists. That is the point — the
-fence is a view of the host, not an environment. Anything that needs state
+pen is a view of the host, not an environment. Anything that needs state
 or tooling is the container's job.
 
 Output: the command's stdout/stderr and exit code, plus a one-line trailer
-when stderr shows a fence-caused failure — matched on the stderr pattern
+when stderr shows a pen-caused failure — matched on the stderr pattern
 **regardless of exit code**, so a permission failure mid-chain (where a
 later command succeeds and rc ends up 0) still gets flagged:
 
 ```
-[sandbox] exit 1; read-only host (project rw) — writes outside the project require elevated-bash
+[pen] exit 1; read-only host (project rw) — writes outside the project require local or root
 ```
 
 Mid-chain variant wording: "an earlier command in the chain hit a
@@ -224,7 +222,7 @@ project) never comes from mountinfo.
   is a new approval — the gate re-arms on every environment change by
   construction, and there is no slow accretion of unreviewed state.
 - **Recovery**: the container is disposable; the image + Containerfile are
-  the environment. `sandbox-runner` recreates a missing container from the
+  the environment. The sandbox tier recreates a missing container from the
   existing image (same approved spec — no new approval); a missing image
   is a re-provision (a new approval).
 
@@ -257,7 +255,7 @@ Contract:
   runtime (shadowed by the host dir); `/deps` is outside the mount point,
   so it survives. The bridge is one symlink per baked dep dir, same name,
   in the project root (`node_modules → /deps/node_modules`, `.venv →
-  /deps/.venv`) — created by the agent in the fence (the project is
+  /deps/.venv`) — created by the agent in the pen (the project is
   writable), versioned in git like the rest of the spec. The container
   resolves them through the project mount; on the host they dangle
   (accepted: the host never executes the deps). A real dep dir already in
@@ -276,11 +274,11 @@ Contract:
 Flow:
 
 1. The agent writes/updates `.sandbox/Containerfile`.
-2. The agent requests: `elevated-bash { command: "sandbox-provision
-   .sandbox/Containerfile", reason: "node 22 + project deps for the build" }`.
-   The notification shows the exact command and the reason; the human reads
-   the Containerfile in the project (a host file — the human has the host)
-   and approves or denies.
+2. The agent requests: `local --reason "node 22 + project deps for the
+   build" sandbox-provision .sandbox/Containerfile`. The notification
+   shows the exact command and the reason; the human reads the
+   Containerfile in the project (a host file — the human has the host) and
+   approves or denies.
 3. `sandbox-provision` (host-side, as the user, rootless podman — no
    sudo): `podman build --net slirp4netns` of the file as-is (the file on
    disk is never modified; nothing is injected or removed) with the
@@ -297,7 +295,7 @@ malicious install script can exfiltrate the build context through either
 mode; the review is the control for that) — it removes what the job
 doesn't need: the host's own TCP services (sshd, dev servers) and the LAN.
 The unix sockets (podman, D-Bus) are unreachable either way — they are
-filesystem objects, not network. The fence already draws this exact line
+filesystem objects, not network. The pen already draws this exact line
 (masking `/run` is documented as security, not just function); the builder
 gets the network version of the same rule. `--net host` is a documented
 override for networks where slirp misbehaves (DNS, proxy): the approval
@@ -312,92 +310,101 @@ transactions). After approval, builds flow offline; the environment is
 frozen; the next change re-arms the gate.
 
 pi-durable: provisioning is just an elevation call — spawned as a job,
-approvable hours later, the build runs on approval. No special path.
+approvable within the request's lifetime, the build runs on approval. No
+special path.
 
 ## Elevation: the gate
 
-The gate's traffic is two classes: host writes (`touch ~/x`, `sudo
+The gate's traffic is two classes: host writes (`touch ~/x`, `root
 systemctl …`) and environment provisioning (`sandbox-provision …`). Same
 machinery, same lifetime rules; the difference is what the human reviews —
 a command line, or a command line plus the Containerfile it names.
 
 ### Model
 
-An elevated request is a *named, human-resolvable* event, not a blocking
+An elevation request is a *named, human-resolvable* event, not a blocking
 syscall.
 
-- **elevation-gate** (user systemd service, session bus; linger keeps it
-  up without a login): holds pending requests in memory; receives
-  resolutions and wakes the waiting caller; **cancels the request when the
-  caller's D-Bus connection dies.** Per-request state machine: `pending →
-  approved | denied | cancelled`. It never runs agent commands. No policy
-  file: /run/user/UID is 0700, so the session bus is the per-user boundary.
-- **elevation-waiter** (one per elevated-bash call, runs as the user):
-  registers the request with the gate (session bus), emits the desktop
-  notification, then blocks awaiting the `Resolved` signal — no timeout, that's the point. It
-  watches the gate's bus name and exits with an error if the gate dies. On
-  approval it runs the command directly as the user (cwd: the project) —
-  **no bwrap, full access; the human approval is the only control** — or,
-  when the `sudo` flag is set, via `SUDO_ASKPASS=elevated-askpass sudo -A
-  bash -c <cmd>` (the human's password comes from askpass, never from the
-  agent). It prints the command's output plus a final line `[elevated]
-  exit N` (approved) or `DENIED: <reason>` (denied).
+- **hitl-gate** (user systemd service, session bus; linger keeps it up
+  without a login): owns `org.agentsandbox.elevation`; holds pending
+  requests in memory plus a bounded history (last 100); expires undecided
+  requests after a TTL (10 min, swept on every method call and on a 30 s
+  timer). Per-request state machine: `pending → approved | denied |
+  cancelled`. It never runs agent commands. No policy file: /run/user/UID
+  is 0700, so the session bus is the per-user boundary.
+- **The local/root tiers of agent-shell** (in-process): register the
+  request with the gate (session bus), block awaiting the `Resolved`
+  signal — no timeout, that's the point — and watch the gate's bus name,
+  failing fast if the gate dies. On approval the local tier runs the
+  command directly as the user (cwd: the project) — **no pen, full access;
+  the human approval is the only control** — and the root tier runs it via
+  `SUDO_ASKPASS=elevated-askpass sudo -A bash -c <cmd>` (the human's
+  password comes from askpass, never from the agent). Exit contract: `0`
+  approved + command rc 0 · `N` approved + command rc N · `3` denied ·
+  `4` cancelled / gate unavailable.
 - **elevated** (the human's CLI): list pending requests, resolve
-  (`approve` / `deny`) with a reason, show history. The phone-safe surface.
+  (`approve` / `deny`) with a reason, show history. The phone-safe
+  surface, and the pi extension's interface.
 - **elevated-askpass** (standard askpass contract): sudo invokes it with
-  the prompt on argv; it shows the prompt to the human (notification or
-  Secret Service — the Rust repo's choice), prints the password to stdout,
-  exit 0; cancel → non-zero. Never stores the password.
+  the prompt on argv; it shows the prompt to the human (kdialog), prints
+  the password to stdout, exit 0; cancel → non-zero. Never stores the
+  password.
 
-The notification shows the **exact command**, a prominent **"will run with
-sudo"** line when flagged, and the **agent's reason**. Resolution can come
-from the notification's action buttons or from the `elevated` CLI — both
-hit the same D-Bus method. If there is no session bus or notification
-daemon, the waiter prints the notification text to stderr and continues
-(headless-friendly).
+The notification shows the **exact command**, a prominent root marker when
+the tier is root, and the **agent's reason**. Resolution can come from the
+notification's action buttons or from the `elevated` CLI — both hit the
+same D-Bus method. Headless (no notification daemon): the gate logs and
+continues; the `elevated` CLI is the surface.
 
-### Request lifetime: the caller owns the timeout
+### Why TTL instead of caller-death cancellation
+
+zbus 5's service interface does not expose the caller's unique bus name to
+method implementations, so the gate cannot watch a specific caller for
+`NameOwnerChanged`. Pending requests instead expire after the TTL
+(decision `cancelled`); the `Resolved` signal unblocks the waiting shell.
+The shell-side watch of the gate's bus name covers the other direction
+(gate death fails the wait fast).
+
+### Request lifetime: the caller owns the deadline
 
 The unit of elevation is not the command, it's the command *at a point in
 the agent's plan*. Once the agent has moved past that point, a late
 approval would execute a command in a state the agent no longer assumes.
 So a request must die with its caller:
 
-- **pi-bolt (interactive)**: the tool call blocks on the waiter; pi-bolt's
-  tool timeout is mandatory. On timeout the waiter dies; the gate detects
-  the disconnection (D-Bus `NameLost`) and **cancels** the request. The
-  stale notification becomes inert — its actions return "request no longer
+- **pi-bolt (interactive)**: the tool call blocks in the shell. If the
+  harness's tool timeout fires, the shell's process group is SIGKILLed;
+  the D-Bus connection closes; the request expires (TTL). The stale
+  notification becomes inert — its actions return "request no longer
   pending." If the command is still wanted, the agent re-issues. The cost
   of a timeout is one re-issue; the cost of a zombie approval is an
   unexpected side effect in a stale state.
 - **pi-durable (background)**: the runtime spawns the elevation call as a
-  job whose work is "run the waiter to completion." The user can approve
-  hours later, from the desktop or (someday) the phone. Killing the job
-  kills the waiter → the request is cancelled, same rule as interactive.
+  job. The user can approve from the desktop or (someday) the phone within
+  the request's lifetime. Killing the job kills the shell → the request
+  expires, same rule as interactive.
 
-There is no on-disk store, no TTL, no id-hash machinery: the gate's
-in-memory pending set is the whole state, and every pending request has a
-live caller.
+There is no on-disk store, no id-hash machinery: the gate's in-memory
+pending set is the whole state, and every pending request has a live
+caller or a ticking TTL.
 
-### D-Bus interface (org.pi.bolt.elevation, path /elevation, session bus)
+### D-Bus interface (org.agentsandbox.elevation, path /elevation, session bus)
 
-- `Request(command: s, sudo: b, reason: s) -> id: s` — register; the gate
-  records the command, the sudo flag, the reason, and the caller's unique
-  bus name and returns a fresh id. No coalescing: every request is
-  independent, even for identical commands.
-- `Resolved(id: s, decision: s, reason: s)` — signal, emitted on resolve.
-  The waiter awaits this; there is no timeout on the wait.
-- `List() -> [(id, command, sudo, age, status)]` — pending + recent
+- `Request(command: s, root: b, reason: s) -> id: s` — register; the gate
+  records the command, the root flag, and the reason and returns a fresh
+  id. No coalescing: every request is independent, even for identical
+  commands.
+- `Resolved(id: s, decision: s, reason: s)` — signal, emitted on resolve
+  (including TTL expiry, decision `cancelled`). The shell awaits this;
+  there is no timeout on the wait.
+- `List() -> [(id, command, root, age, status)]` — pending + recent
   history; what `elevated list` shows.
 - `Resolve(id: s, decision: s, reason: s)` — the only way to decide.
-  Allowed for the human user only; the agent has no path to this method at
-  all (the tools expose only `Request`), and the container has no
-  session-bus socket to begin with (/run is masked). Errors if the request is not pending.
+  Errors if the request is not pending.
 
-### CLI surface (what the Rust repo implements; verify.sh tests exactly this)
+### CLI surface
 
 ```
-elevation-waiter --command <cmd> --reason <reason> [--sudo] [--cwd <dir>]
 elevated list [--json]
 elevated resolve <id> approve [--reason <text>]
 elevated resolve <id> deny [--reason <text>]
@@ -405,30 +412,28 @@ elevated history [--json]
 ```
 
 - `list --json` → JSON array:
-  `[{"id":"…","command":"…","sudo":false,"age":12,"status":"pending"}]`
+  `[{"id":"…","command":"…","root":false,"age":12,"status":"pending"}]`
   (status: `pending` | `approved` | `denied` | `cancelled`)
 - `elevated` exit 0 on success; 1 for unknown id / not pending
-- waiter exit codes: `0` approved + command rc 0 · `N` approved + command
-  rc N · `3` denied · `4` cancelled / gate unavailable
 
 ### Gate internals
 
-- pending requests held in memory; a bounded history (e.g. last 50) for
+- pending requests held in memory; a bounded history (last 100) for
   `elevated list` / `elevated history`;
-- on waiter disconnection (`NameLost` for a recorded caller name): cancel
-  that caller's pending requests;
+- TTL sweep on every method call and on a 30 s timer; expired requests
+  emit `Resolved` (decision `cancelled`);
 - **Gate restart**: pending requests are in-memory, so a gate restart
-  (update, reboot) drops them. Live waiters notice the gate's bus name
+  (update, reboot) drops them. Live shells notice the gate's bus name
   disappear and exit with a clear error ("elevation gate unavailable");
   systemd restarts the gate; the user re-issues. Persistence across
   restarts is a small future addition; not v1.
 
 ## Security notes
 
-- **Network**: the agent's autonomous network surface is zero; the fence
-  and the runtime container are network-less. The only networked component
-  is the host-side builder during an approved provisioning: outbound-only
-  by default (slirp4netns), build context copied not mounted, no host
+- **Network**: the agent's autonomous network surface is zero; the pen and
+  the runtime container are network-less. The only networked component is
+  the host-side builder during an approved provisioning: outbound-only by
+  default (slirp4netns), build context copied not mounted, no host
   sockets. A malicious install script (the real supply-chain risk)
   executes in the build container with that surface; what is promoted is
   the image and the project's own dep dirs, both inspectable after the
@@ -437,58 +442,61 @@ elevated history [--json]
   the controls are the review (the Containerfile + lockfiles are the spec)
   and the fact that the build is a one-shot, visible, host-side event, not
   a standing capability.
-- **The agent cannot self-approve**: the tools expose only `Request`, and
-  the gate serves the session bus only — the container has no session-bus
-  socket (/run is masked, no /run mount).
+- **Self-approval**: the pen and the container have no session-bus socket
+  (/run is masked), so they cannot reach the gate at all. The local/root
+  tiers run unfenced and *do* have the bus — an approved command could
+  technically call `Resolve`. The control is that every local/root command
+  is shown to the human verbatim in the notification, so a self-approval
+  attempt is itself a visible, deniable request. Hardening (caller
+  identification for `Resolve`) is an open item.
 - **What bwrap does NOT protect against**: a malicious agent that finds a
   world-writable file outside the project (a read-only bug in the host).
   The gate's unit hardening (NoNewPrivileges, ProtectSystem=strict,
   AF_UNIX only) limits the blast radius of a compromised gate to D-Bus
   access to its interface.
-- **Extensions are trusted host code.** The sandbox controls the agent's
-  tools, not the harness's extensions: any other extension loaded in the
-  pi setup runs on the host with full access, and its subprocesses are not
-  fenced. The settings contract lists only the tool extension (install
-  writes the file from scratch, so nothing else is listed unless the user
-  adds it back).
+- **Extensions are trusted host code.** The pen and the container control
+  the agent's execution, not the harness's extensions: any other extension
+  loaded in the pi setup runs on the host with full access, and its
+  subprocesses are not fenced.
 
 ## System prompt (global, user-managed)
 
-The world description (the three tools, the sandbox flow, the fence
+The world description (the shell surface, the sandbox flow, the pen
 trailer, git, results) lives in the user's global system prompt — the
 `SYSTEM.md` in the pi agent directory (`~/.pi/agent`), loaded for every
 session. The sandboxed pi is the user's pi (one settings, one session
-history), so one global prompt covers all sessions; install.sh does not
+history), so one global prompt covers all sessions; the install does not
 touch it.
 
 ## Failure modes
 
 | Failure | Behavior |
 |---|---|
-| Tool timeout (pi-bolt) | waiter dies; gate cancels the request (D-Bus `NameLost`); stale notification's actions error; agent re-issues if still needed |
-| Job kill / session death (pi-durable) | waiter dies → same cancellation rule |
-| Gate crash / restart while pending | in-memory pending lost; live waiters see the gate's bus name disappear and exit with a clear error; systemd restarts the gate; user re-issues |
+| Tool timeout (pi-bolt) | the shell's process group is SIGKILLed; the request expires (TTL); the stale notification's actions error; the agent re-issues if still needed |
+| Job kill / session death (pi-durable) | the shell dies → same expiry rule |
+| Gate crash / restart while pending | in-memory pending lost; live shells see the gate's bus name disappear and exit with a clear error; systemd restarts the gate; the user re-issues |
 | Notification dismissed / action lost | `elevated` CLI path; re-issue re-notifies |
 | sudo password wrong / askpass cancelled | command fails at the password prompt; failure captured and returned to the agent |
 | Orphaned in-container process (tool timeout) | persists until container stop; sandboxed, acceptable |
-| podman down | `sandbox` fails loudly; `bash` (the fence) is unaffected — no podman dependency |
+| podman down | `sandbox` fails loudly; the pen is unaffected — no podman dependency |
 | Burst of requests | one notification each; `elevated list` is the queue view |
 | Provisioning denied | denial + reason returned to the agent; no image built; the agent adapts the Containerfile (a denied environment is not re-issued identical) |
 | Provisioning build fails (registry down, bad step) | error returned to the agent; the agent fixes the Containerfile and re-requests — a fresh approval, and the human sees the changed file |
-| Container lost (crash, manual stop) | `sandbox-runner` recreates it from the existing image (same approved spec, no new approval) |
+| Container lost (crash, manual stop) | the sandbox tier recreates it from the existing image (same approved spec, no new approval) |
 | Image lost / project renamed | `sandbox` fails with the provisioning flow; re-provision from the (still-present) Containerfile — a new approval; old images/containers orphaned (gc: open question) |
 
 ## Verification
 
-`verify.sh` asserts the invariants end-to-end: fence semantics, tool
-surface, the provisioning round-trip (including the denied path), the
-frozen environment, keep-id ownership, the elevation round-trip (including
-the `sudo` flag and the cancel path), statelessness/recovery, and gate
-restart. Run it: `./verify.sh` (`--list`, `--only <name>`,
-`--skip-provisioning`, `--skip-elevation`). Two invariants it cannot check
-headless: pi-durable's background elevation (approve hours later, job kill
-cancels) and the phone surface (`elevated list` / `resolve` from another
-terminal).
+The invariants to verify end-to-end: pen semantics (ro writes, mid-chain
+detection, trailer), the shell surface (grammar, all four tiers), the
+provisioning round-trip (including the denied path), the frozen
+environment, keep-id ownership, the elevation round-trip (local + root,
+deny + cancel paths), statelessness/recovery, and gate restart. The Rust
+crates carry unit tests (grammar, mountinfo parse, gate state machine,
+interface contract on a private session bus); the install phase ships the
+end-to-end verification script. Two invariants it cannot check headless:
+pi-durable's background elevation and the phone surface (`elevated list` /
+`resolve` from another terminal).
 
 ## Open questions
 
@@ -496,21 +504,12 @@ terminal).
   previous image dangling (`podman image prune` removes it); a renamed
   project dir orphans the container + image (new hash). A `gc` reconciling
   `agent-<hash>` images/containers against existing project paths; not v1.
+- **TTL vs. background jobs**: the 10-minute TTL bounds interactive waits;
+  pi-durable's "approve later" needs either a longer TTL or a re-issue.
+  Open.
+- **Self-approval hardening**: caller identification for `Resolve` (the
+  notification-visibility control is v1). Open.
 - **Notification enrichment for provisioning (v2)**: the `reason` field
   carries the purpose; the Containerfile is the review. If the
-  notification alone proves insufficient at the gate, the waiter could
-  special-case the `sandbox-provision` first word to attach minimal facts
-  (base image, step count) — automatic, not reliant on the agent
-  composing them.
-- **askpass mechanism**: D-Bus Secret Service vs a notification with a
-  reply path vs kdialog. v1 picks one; askpass itself is v1 (the `sudo`
-  flag needs it).
-- **Notification testing**: the waiter emits via NotificationDaemon2 on the
-  session bus. Open: how to test headless (a mock notification daemon, or
-  an env flag that makes the waiter print instead of notify).
-- **Phone surface (someday)**: the `elevated` CLI is already the
-  phone-safe surface (it's just a CLI). A mobile app would talk to the same
-  D-Bus interface over a tunnel (e.g. tailscale + a small D-Bus-over-HTTP
-  shim). Not v1.
-- **Builder network override**: `--net host` documented for networks where
-  slirp misbehaves (DNS, proxy); the default stays slirp.
+  notification gets noisy, the reason carries the Containerfile's path (it
+already does) and the human opens it.
