@@ -46,7 +46,6 @@ pub struct GateState {
     history: Vec<HistoryEntry>,
     /// notification id → request id (desktop notification actions).
     notif_map: HashMap<u32, String>,
-    next_id: u64,
 }
 
 impl GateState {
@@ -142,6 +141,19 @@ impl GateState {
     }
 }
 
+/// Random request id: "r" + 12 hex chars from /dev/urandom. Random rather
+/// than a counter so ids never reuse across gate restarts — a stale id from
+/// before a restart must not resolve a new request.
+fn new_id() -> Result<String, zbus::fdo::Error> {
+    let mut buf = [0u8; 6];
+    let mut file = std::fs::File::open("/dev/urandom")
+        .map_err(|e| zbus::fdo::Error::Failed(format!("cannot open /dev/urandom: {e}")))?;
+    std::io::Read::read_exact(&mut file, &mut buf)
+        .map_err(|e| zbus::fdo::Error::Failed(format!("cannot read /dev/urandom: {e}")))?;
+    let hex: String = buf.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("r{hex}"))
+}
+
 /// The gate's D-Bus interface (method names map to the protocol's
 /// CamelCase names).
 pub struct Gate {
@@ -225,8 +237,7 @@ impl Gate {
         let caller = header.sender().map(|s| s.to_string()).unwrap_or_default();
         let id = {
             let mut s = self.state.lock().await;
-            s.next_id += 1;
-            let id = format!("r{:04}", s.next_id);
+            let id = new_id()?;
             s.pending.insert(
                 id.clone(),
                 Pending {
@@ -400,7 +411,6 @@ mod tests {
 
     fn state_with_pending(id: &str, caller: &str) -> GateState {
         let mut s = GateState::new();
-        s.next_id = 1;
         s.pending.insert(
             id.to_string(),
             Pending {
@@ -417,7 +427,6 @@ mod tests {
     #[test]
     fn drop_caller_removes_only_that_caller() {
         let mut s = state_with_pending("r0001", ":1.5");
-        s.next_id = 2;
         s.pending.insert(
             "r0002".into(),
             Pending {
@@ -449,9 +458,8 @@ mod tests {
     #[test]
     fn take_records_history_and_bounded() {
         let mut s = GateState::new();
-        for _ in 0..(HISTORY_LIMIT + 10) {
-            s.next_id += 1;
-            let id = format!("r{:04}", s.next_id);
+        for i in 0..(HISTORY_LIMIT + 10) {
+            let id = format!("t{:04}", i + 1);
             s.pending.insert(
                 id.clone(),
                 Pending {
@@ -467,7 +475,7 @@ mod tests {
         assert!(s.pending.is_empty());
         assert_eq!(s.history.len(), HISTORY_LIMIT);
         // newest first
-        assert_eq!(s.history[0].id, format!("r{:04}", HISTORY_LIMIT + 10));
+        assert_eq!(s.history[0].id, format!("t{:04}", HISTORY_LIMIT + 10));
     }
 
     #[test]
