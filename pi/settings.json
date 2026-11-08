@@ -1,4 +1,0 @@
-{
-  "shellPath": "~/.local/bin/agent-shell",
-  "defaultTools": ["bash"]
-}

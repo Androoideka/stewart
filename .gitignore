@@ -1,5 +1,3 @@
-node_modules/
-*.log
-AGENTS.md
 /target
-pi/pi/
+*.log
+node_modules/
