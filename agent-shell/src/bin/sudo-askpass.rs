@@ -19,16 +19,26 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    for (tool, args) in [
+    // Dialog tools, in preference order. `cancel_code` is the exit code
+    // that unambiguously means "the human closed the dialog" (kdialog: 10;
+    // zenity has none — it returns 1 for both cancel and error). Any other
+    // non-zero exit is a tool failure: try the next tool rather than
+    // failing the prompt, so a broken first tool cannot block the tier.
+    let tools: [(&str, Vec<&str>, Option<i32>); 2] = [
         (
             "kdialog",
             vec!["--password", "--title", "sudo", "--label", prompt.as_str()],
+            Some(10),
         ),
         (
             "zenity",
             vec!["--password", "--title=sudo", "--text", prompt.as_str()],
+            None,
         ),
-    ] {
+    ];
+
+    let mut last_failure: String = "no dialog tool available (kdialog, zenity)".into();
+    for (tool, args, cancel_code) in tools {
         let Ok(out) = Command::new(tool).args(&args).output() else {
             continue; // tool not installed
         };
@@ -38,21 +48,24 @@ fn main() -> ExitCode {
                 print!("{}", String::from_utf8_lossy(&out.stdout));
                 return ExitCode::SUCCESS;
             }
-            // kdialog: 10 = cancel; zenity: 1 = cancel
-            Some(10) | Some(1) => {
+            Some(c) if Some(c) == cancel_code => {
                 eprintln!("sudo-askpass: prompt cancelled");
                 return ExitCode::FAILURE;
             }
-            _ => {
-                eprintln!("sudo-askpass: {tool} failed (exit {:?})", out.status.code());
-                return ExitCode::FAILURE;
+            other => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                last_failure = format!(
+                    "{tool} failed (exit {other:?}){}",
+                    if stderr.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {stderr}")
+                    }
+                );
             }
         }
     }
 
-    eprintln!(
-        "sudo-askpass: no dialog tool available (kdialog, zenity) — \
-         cannot prompt for a password"
-    );
+    eprintln!("sudo-askpass: {last_failure} — cannot prompt for a password");
     ExitCode::FAILURE
 }
