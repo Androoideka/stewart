@@ -7,7 +7,7 @@
 //! harness timeout), the request is dropped as `cancelled`. The gate never
 //! times requests out.
 
-use std::{sync::Arc, time::Instant};
+use std::{sync::Arc, time::{Duration, Instant}};
 
 use elevation_protocol::{Decision, RequestEntry, Status};
 use futures_util::StreamExt;
@@ -226,15 +226,24 @@ impl Gate {
             (zbus::zvariant::Value::from("deny"), "Deny".to_string()),
         ];
         let hints: HashMap<String, zbus::zvariant::Value<'static>> = HashMap::new();
-        match proxy.notify(&title, &body, "", actions, hints, 0).await {
-            Ok(notification_id) => {
+        // capped: a stuck notification daemon must not hold up Request
+        match tokio::time::timeout(
+            Duration::from_secs(5),
+            proxy.notify(&title, &body, "", actions, hints, 0),
+        )
+        .await
+        {
+            Ok(Ok(notification_id)) => {
                 self.state
                     .lock()
                     .await
                     .map_notification(notification_id, id.to_string());
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 eprintln!("hitl-gate: desktop notification unavailable: {e}");
+            }
+            Err(_) => {
+                eprintln!("hitl-gate: desktop notification timed out");
             }
         }
     }
