@@ -1,5 +1,6 @@
 //! The pen: the default tier. A bwrap fence — host ro, project rw at its
-//! real path, no network, $HOME and /root masked.
+//! real path, no network, $HOME and /root masked (the global git config
+//! stays readable, so pen commits carry the user's identity).
 //! Debug: STEWART_DEBUG_LOG=<file> appends the exact bwrap argv.
 
 use std::fs;
@@ -116,6 +117,20 @@ pub fn mount_binds(mountinfo: &str) -> Vec<String> {
     binds
 }
 
+/// The $HOME binds: a fresh tmpfs mask, plus the global git config
+/// ro-bound back so pen commits carry the user's identity. Read-only in
+/// the pen — modifying it requires local or root.
+pub fn home_binds(home: &str) -> Vec<String> {
+    let mut binds = vec!["--tmpfs".to_string(), home.to_string()];
+    let gitconfig = format!("{home}/.gitconfig");
+    if fs::symlink_metadata(&gitconfig).is_ok() {
+        binds.push("--ro-bind".into());
+        binds.push(gitconfig.clone());
+        binds.push(gitconfig);
+    }
+    binds
+}
+
 /// Build the full bwrap argv for `command` (project directory `project`).
 pub fn bwrap_argv(
     project: &Path,
@@ -159,8 +174,7 @@ pub fn bwrap_argv(
     if let Ok(home) = std::env::var("HOME")
         && !home.is_empty()
     {
-        argv.push("--tmpfs".into());
-        argv.push(home);
+        argv.extend(home_binds(&home));
     }
     argv.push("--tmpfs".into());
     argv.push("/root".into());
@@ -408,5 +422,29 @@ mod tests {
         // everything else is ro-bound
         assert!(list.windows(2).any(|w| w == ["--ro-bind", "/proc"]));
         assert!(list.windows(2).any(|w| w == ["--ro-bind", "/sys"]));
+    }
+
+    #[test]
+    fn home_binds_masks_home_and_unmasks_gitconfig() {
+        let dir = std::env::temp_dir().join(format!("pen-home-binds-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let home = dir.to_str().unwrap();
+        // no .gitconfig: just the tmpfs mask
+        assert_eq!(home_binds(home), vec!["--tmpfs".to_string(), home.to_string()]);
+        // with one: ro-bound back at its real path
+        fs::write(dir.join(".gitconfig"), "[user]\n\temail = a@b\n").unwrap();
+        let gc = format!("{home}/.gitconfig");
+        assert_eq!(
+            home_binds(home),
+            vec![
+                "--tmpfs".to_string(),
+                home.to_string(),
+                "--ro-bind".to_string(),
+                gc.clone(),
+                gc
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

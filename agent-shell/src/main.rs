@@ -20,7 +20,8 @@ const HELP: &str = r#"agent-shell — one bash-shaped surface; the first token s
 
 TIERS
   <command>                          pen: bwrap fence — host ro, project rw at its real path,
-                                     no network, $HOME and /root masked, fresh /tmp per call
+                                     no network, $HOME and /root masked (global gitconfig
+                                     readable), fresh /tmp per call
   sandbox <command>                  the project's provisioned container (podman, stewart-<hash>)
   local [--reason <text>] [--] <command>
                                      host as the current user, human-approved (hitl-gate)
