@@ -75,12 +75,13 @@ image is a re-provision.
 
 ## The gate
 
-`hitl-gate` is a user systemd service on the session bus
-(`org.hitl.elevation`, path `/elevation` ; the names live in the protocol crate). It is a consent layer, not an enforcement layer:
-it registers a described action, shows it to the human, records the
-decision, and never runs anything. The binding between what was described
-and what happens is the caller's responsibility — for agent-shell it is
-structural (the approved command string is executed verbatim).
+`hitl-gate` runs as a user service on the session bus
+(`org.hitl.elevation`, path `/elevation`; the names live in the protocol
+crate). It is a consent layer, not an enforcement layer: it registers a
+described action, shows it to the human, records the decision, and never
+runs anything. The binding between what was described and what happens is
+the caller's responsibility — for agent-shell it is structural (the
+approved command string is executed verbatim).
 
 The interface (in the protocol crate):
 
@@ -128,23 +129,15 @@ Resolution can come from the notification's action buttons or the CLI —
 same D-Bus method. Headless: the gate logs and continues; the CLI is the
 surface.
 
-## Project guard
-
-`pishi` runs the guard in the cwd before exec'ing pi: the project must be
-a git work tree (auto-init is guarded: refuse rclone mounts, capped file
-count 10,000); on init a local identity is set.
-
 ## Layout
 
     Cargo.toml           workspace
     elevation-protocol/  the D-Bus contract + client
     agent-shell/         the shell (router, pen, sandbox, elevation, sudo-askpass)
     hitl-gate/           the gate (daemon, hitl CLI)
-    systemd/             hitl-gate.service (user unit)
-    pi/                  pi settings (shellPath → agent-shell)
-    bin/                 pishi (launcher), sandbox-provision (host-side)
 
-Binaries (→ ~/.local/bin): agent-shell, hitl-gate, hitl, sudo-askpass.
+The workspace builds four binaries: agent-shell, hitl-gate, hitl,
+sudo-askpass.
 
 ## Security notes
 
@@ -157,54 +150,15 @@ Binaries (→ ~/.local/bin): agent-shell, hitl-gate, hitl, sudo-askpass.
 - Extensions are trusted host code: the pen and the container control the
   agent's execution, not the harness's extensions.
 
-## Install
-
-No installer: the release artifacts come from GitHub Actions (tag push),
-and this section is the whole install. Every line is one you read and
-typed; nothing is piped to a shell.
-
-    TAG=v0.1.0   # the tag you are installing
-    BASE=https://github.com/<owner>/stewart/releases/download/$TAG
-    curl -fLO "$BASE/stewart-$TAG-x86_64-linux.tar.gz"
-    curl -fLO "$BASE/SHA256SUMS"
-    sha256sum -c SHA256SUMS
-    tar xzf "stewart-$TAG-x86_64-linux.tar.gz"
-    install -Dm755 stewart/bin/* "$HOME/.local/bin/"
-    install -Dm644 stewart/systemd/hitl-gate.service \
-        "$HOME/.config/systemd/user/hitl-gate.service"
-    systemctl --user daemon-reload
-    systemctl --user enable --now hitl-gate
-
-The pi contract (the settings.json where pi runs):
-
-    { "shellPath": "~/.local/bin/agent-shell", "defaultTools": ["bash"] }
-
-Verify — each must pass; together they are the install's exit condition:
-
-    systemctl --user is-active hitl-gate             # active
-    busctl --user list | grep org.hitl.elevation     # owned by the gate
-    agent-shell -c 'ls'                              # pen round-trip (from a project)
-
-Uninstall: `systemctl --user disable --now hitl-gate`, then remove the
-unit and the four binaries. Sandbox containers are per-project
-(`stewart-<hash>`); when a project is deleted, `podman rm -f
-stewart-<hash>` and `podman image prune -f`.
-
 ## Status
 
 - [x] workspace + protocol + grammar + pen (E2E in the dev container)
 - [x] hitl-gate (daemon, CLI; E2E on a private session bus)
 - [x] sandbox + local/root tiers in agent-shell (E2E on a private session bus)
-- [x] install + verify (release workflow + this section; no installer in the repo)
 - [ ] sandbox tier E2E on the host (no podman in the dev container)
-- [ ] future pi extension: TUI for hitl requests (the shell is wired via settings.json)
+- [ ] future pi extension: TUI for hitl requests
 
 Open: pi-durable "approve later" (async tool results — a harness feature),
 image GC for deleted projects (manual prune; live projects prune on
 provision), confidential dirs (hardcoded `$HOME`/`/root` in v1; config
 later).
-
-## Requirements
-
-CachyOS/Arch x86-64, a desktop session (notifications), podman,
-bubblewrap, slirp4netns, git, sudo, kdialog, dbus.
