@@ -106,6 +106,12 @@ pub trait Elevation {
 
     async fn resolve(&self, id: &str, decision: &str, reason: &str) -> zbus::Result<()>;
 
+    /// Emitted when a request is registered: a dialog-ready entry
+    /// (id, summary, detail). Every request receives exactly one
+    /// `Requested` and exactly one `Resolved`.
+    #[zbus(signal)]
+    fn requested(&self, id: String, summary: String, detail: String);
+
     #[zbus(signal)]
     fn resolved(&self, id: String, decision: String, reason: String);
 }
@@ -129,7 +135,8 @@ impl Client {
         Ok(Self { connection })
     }
 
-    async fn proxy(&self) -> anyhow::Result<ElevationProxy<'_>> {
+    /// The proxy (for raw signal streams, e.g. `receive_requested()`).
+    pub async fn proxy(&self) -> anyhow::Result<ElevationProxy<'_>> {
         ElevationProxy::builder(&self.connection)
             .build()
             .await

@@ -175,6 +175,21 @@ impl Gate {
         }
     }
 
+    async fn emit_requested(&self, id: &str, summary: &str, detail: &str) {
+        let _ = self
+            .emitter
+            .emit(
+                "org.hitl.elevation",
+                "Requested",
+                &(
+                    id.to_string(),
+                    summary.to_string(),
+                    detail.to_string(),
+                ),
+            )
+            .await;
+    }
+
     async fn emit_resolved(&self, id: &str, decision: Decision, reason: &str) {
         let _ = self
             .emitter
@@ -250,6 +265,9 @@ impl Gate {
             );
             id
         };
+        // the event before the presentation: subscribers see the request
+        // in the same round-trip as the caller gets the id
+        self.emit_requested(&id, &summary, &detail).await;
         self.notify(&id, &summary, &detail).await;
         Ok(id)
     }
@@ -283,6 +301,14 @@ impl Gate {
 
     /// The first parameter is the emitter the macro injects; it is not on
     /// the wire.
+    #[zbus(signal)]
+    async fn requested(
+        _emitter: &SignalEmitter<'_>,
+        id: String,
+        summary: String,
+        detail: String,
+    ) -> zbus::Result<()>;
+
     #[zbus(signal)]
     async fn resolved(
         _emitter: &SignalEmitter<'_>,
