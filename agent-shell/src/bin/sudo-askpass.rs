@@ -4,17 +4,29 @@
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
-    let prompt = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "Password:".to_string());
+    // sudo passes the prompt as argv[1] on most versions, piped on stdin on
+    // others; check both.
+    let prompt = match std::env::args().nth(1) {
+        Some(p) if !p.is_empty() => p,
+        _ => {
+            use std::io::BufRead;
+            let mut line = String::new();
+            let _ = std::io::stdin().lock().read_line(&mut line);
+            let line = line.trim();
+            if line.is_empty() {
+                "Password:".to_string()
+            } else {
+                line.to_string()
+            }
+        }
+    };
 
     // Display self-discovery: sudo's env_reset strips DISPLAY/WAYLAND_DISPLAY.
     let wayland = std::env::var("WAYLAND_DISPLAY").is_ok();
     let x11 = std::env::var("DISPLAY").is_ok();
     if !wayland && !x11 {
         eprintln!(
-            "sudo-askpass: no display found (WAYLAND_DISPLAY and DISPLAY unset) — \
-             cannot prompt for a password; headless systems cannot use the root tier"
+            "sudo-askpass: no display found (WAYLAND_DISPLAY and DISPLAY unset) — cannot prompt for a password; headless systems cannot use the root tier"
         );
         return ExitCode::FAILURE;
     }
