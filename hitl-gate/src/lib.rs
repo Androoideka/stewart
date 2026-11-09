@@ -9,7 +9,7 @@
 
 use std::{sync::Arc, time::{Duration, Instant}};
 
-use elevation_protocol::{Decision, RequestEntry, Status};
+use elevation_protocol::{Decision, RequestEntry, ResolutionEntry, Status};
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use tokio::sync::Mutex;
@@ -88,6 +88,25 @@ impl GateState {
             .collect();
         out.extend(self.history.iter().map(|h| self.history_entry(h)));
         out
+    }
+
+    /// The request's resolution state: pending, resolved (history
+    /// lookup), or None for an unknown id.
+    pub fn resolution(&self, id: &str) -> Option<ResolutionEntry> {
+        if self.pending.contains_key(id) {
+            return Some(ResolutionEntry {
+                id: id.to_string(),
+                resolved: false,
+                decision: String::new(),
+                reason: String::new(),
+            });
+        }
+        self.history.iter().find(|h| h.id == id).map(|h| ResolutionEntry {
+            id: h.id.clone(),
+            resolved: true,
+            decision: h.decision.as_str().to_string(),
+            reason: h.resolve_reason.clone(),
+        })
     }
 
     /// Remove a pending request into history. No signal emission — the
@@ -308,6 +327,14 @@ impl Gate {
 
     async fn list(&self) -> Result<Vec<RequestEntry>, zbus::fdo::Error> {
         Ok(self.state.lock().await.list_entries())
+    }
+
+    async fn status(&self, id: String) -> Result<ResolutionEntry, zbus::fdo::Error> {
+        self.state
+            .lock()
+            .await
+            .resolution(&id)
+            .ok_or_else(|| zbus::fdo::Error::Failed(format!("unknown request id: {id}")))
     }
 
     async fn resolve(

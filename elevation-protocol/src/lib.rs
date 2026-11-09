@@ -89,6 +89,18 @@ pub struct Resolution {
     pub reason: String,
 }
 
+/// The wire form of a request's resolution state: pending, or the
+/// decision + reason once resolved. (D-Bus has no `Option` encoding, so
+/// the state is a field, not an `Option` return.)
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct ResolutionEntry {
+    pub id: String,
+    pub resolved: bool,
+    /// `Decision::as_str()` once resolved; empty while pending.
+    pub decision: String,
+    pub reason: String,
+}
+
 #[proxy(
     interface = "org.hitl.elevation",
     default_service = "org.hitl.elevation",
@@ -103,6 +115,12 @@ pub trait Elevation {
     async fn request(&self, summary: &str, detail: &str) -> zbus::Result<String>;
 
     async fn list(&self) -> zbus::Result<Vec<RequestEntry>>;
+
+    /// The request's current resolution state (pending, or the decision
+    /// and reason once resolved). Unknown ids are an error. Lets a waiter
+    /// close the gap between subscribing to `Resolved` and the request
+    /// being resolved.
+    async fn status(&self, id: &str) -> zbus::Result<ResolutionEntry>;
 
     async fn resolve(&self, id: &str, decision: &str, reason: &str) -> zbus::Result<()>;
 
@@ -160,9 +178,32 @@ impl Client {
     }
 
     /// Block until the request is resolved (the caller's lifetime bounds the wait).
+    /// The request's resolution, if it has already been resolved; None
+    /// while still pending. Unknown ids are an error.
+    pub async fn status(&self, id: &str) -> anyhow::Result<Option<Resolution>> {
+        let entry = self.proxy().await?.status(id).await?;
+        if !entry.resolved {
+            return Ok(None);
+        }
+        let decision = Decision::parse(&entry.decision).ok_or_else(|| {
+            anyhow::anyhow!("gate returned unknown decision: {}", entry.decision)
+        })?;
+        Ok(Some(Resolution {
+            id: entry.id,
+            decision,
+            reason: entry.reason,
+        }))
+    }
+
     pub async fn wait_resolved(&self, id: &str) -> anyhow::Result<Resolution> {
         use futures_util::StreamExt;
+        // Subscribe first, then check state: a resolution that lands in the
+        // gap is caught by the now-active subscription, one that landed
+        // before is caught by the check. No window either way.
         let mut stream = self.proxy().await?.receive_resolved().await?;
+        if let Some(res) = self.status(id).await? {
+            return Ok(res);
+        }
         while let Some(msg) = stream.next().await {
             let Some(res) = Resolved::from_message(msg) else {
                 continue;
@@ -184,3 +225,4 @@ impl Client {
         ))
     }
 }
+
