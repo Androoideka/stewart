@@ -75,6 +75,9 @@ fn main() -> ExitCode {
                     println!("age:     {}", format_age(e.age_secs));
                     println!("summary: {}", e.summary);
                     println!("detail:  {}", e.detail);
+                    if !e.reason.is_empty() {
+                        println!("reason:  {}", e.reason);
+                    }
                 }
                 Cmd::Approve { id, reason } => {
                     resolve(&client, id, Decision::Approve, reason).await?;
