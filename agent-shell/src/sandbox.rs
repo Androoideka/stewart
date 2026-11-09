@@ -1,6 +1,8 @@
 //! The sandbox tier: podman exec into the project's provisioned container
-//! (stewart-<sha256(realpath(project))[:12]>). A missing container is
-//! recovered from the approved image; a missing image fails with the
+//! (stewart-<sha256(realpath(project))[:12]>). The container is created by
+//! sandbox-provision (the approved step, which also builds the image); the
+//! tier never creates or rebuilds it, so the container spec has exactly one
+//! source of truth. A missing container fails with a pointer to the
 //! provisioning flow. Debug: STEWART_DEBUG_LOG appends the podman argv.
 
 use std::{
@@ -28,84 +30,17 @@ pub fn run(project: &Path, command: &str) -> ExitCode {
     };
     let hash = project_hash(Path::new(&project));
     let name = format!("stewart-{hash}");
-    let home_root = std::env::var("STEWART_HOME_ROOT")
-        .ok()
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| format!("{h}/.cache/stewart"))
-        })
-        .unwrap_or_default();
-    let home_dir = format!("{home_root}/{hash}/home");
 
     let container_exists = match podman_exists("container", &name) {
         Some(b) => b,
         None => return podman_missing(),
     };
     if !container_exists {
-        let image_exists = match podman_exists("image", &name) {
-            Some(b) => b,
-            None => return podman_missing(),
-        };
-        if !image_exists {
-            eprintln!(
-                "sandbox: no container or image for this project — the sandbox is not provisioned."
-            );
-            eprintln!("Provision it:");
-            eprintln!(
-                "  1. write .sandbox/Containerfile in the project (base image; toolchain RUN lines;"
-            );
-            eprintln!(
-                "     project deps baked at /deps from the project's lockfiles) and link the baked"
-            );
-            eprintln!("     dep dirs into the project (ln -s /deps/node_modules node_modules, …)");
-            eprintln!(
-                "  2. request elevation: local --reason \"…\" sandbox-provision .sandbox/Containerfile"
-            );
-            return ExitCode::from(1);
-        }
-        eprintln!(
-            "sandbox: recreating container {name} from image {name} (same approved spec — no new approval)"
-        );
-        if let Err(e) = std::fs::create_dir_all(&home_dir) {
-            eprintln!("sandbox: cannot create {home_dir}: {e}");
-            return ExitCode::from(PODMAN_MISSING);
-        }
-        // Must stay in sync with sandbox-provision's container creation.
-        // PID 1 idiom: trap TERM so podman stop is instant; sh wait reaps
-        // orphans.
-        let create = podman(&[
-            "create",
-            "--name",
-            &name,
-            "--userns=keep-id",
-            "--network=none",
-            "--entrypoint",
-            "/bin/sh",
-            "-v",
-            &format!("{project}:{project}:rw"),
-            "-v",
-            &format!("{home_dir}:/home/agent:rw"),
-            "-e",
-            "HOME=/home/agent",
-            "-w",
-            &project,
-            &name,
-            "-c",
-            "trap \"exit 0\" TERM; sleep infinity & wait",
-        ]);
-        if create != Some(0) {
-            eprintln!("sandbox: podman create failed (rc {create:?})");
-            return ExitCode::from(PODMAN_MISSING);
-        }
-        match podman(&["start", &name]) {
-            Some(0) => {}
-            _ => {
-                eprintln!("sandbox: podman start failed");
-                return ExitCode::from(PODMAN_MISSING);
-            }
-        }
-    } else if !is_running(&name) {
+        eprintln!("sandbox: container {name} not found — the sandbox is not provisioned.");
+        eprintln!("Provision it (approval-gated): local --reason \"...\" sandbox-provision .sandbox/Containerfile");
+        return ExitCode::from(1);
+    }
+    if !is_running(&name) {
         eprintln!("sandbox: starting existing container {name}");
         match podman(&["start", &name]) {
             Some(0) => {}
