@@ -160,6 +160,10 @@ pub struct Gate {
     state: Arc<Mutex<GateState>>,
     connection: Connection,
     emitter: SignalEmitter<'static>,
+    /// The runtime the desktop notification is scheduled on. Captured at
+    /// construction (both the daemon and the tests build the gate inside a
+    /// tokio runtime); None = cannot schedule.
+    handle: Option<tokio::runtime::Handle>,
 }
 
 impl Gate {
@@ -172,6 +176,7 @@ impl Gate {
             state,
             connection,
             emitter,
+            handle: tokio::runtime::Handle::try_current().ok(),
         }
     }
 
@@ -206,15 +211,18 @@ impl Gate {
     }
 
     /// Best-effort desktop notification; headless (no daemon) is not an
-    /// error.
+    /// error. Scheduled on the gate's tokio runtime: method handlers run on
+    /// zbus's own executor thread, which has no tokio reactor, so a
+    /// `tokio::time::timeout` called directly from the handler panics.
     async fn notify(&self, id: &str, summary: &str, detail: &str) {
-        let Ok(proxy) = NotificationsProxy::builder(&self.connection).build().await else {
+        let Some(handle) = &self.handle else {
+            eprintln!("hitl-gate: no tokio runtime; skipping desktop notification");
             return;
         };
         let mut title = summary.to_string();
         if title.len() > 80 {
             title.truncate(title.floor_char_boundary(80));
-            title.push('…');
+            title.push('\u{2026}');
         }
         let text = if detail.is_empty() { summary } else { detail };
         let body = format!("{text}\n\nhitl approve {id}");
@@ -223,27 +231,44 @@ impl Gate {
                 zbus::zvariant::Value::from("approve"),
                 "Approve".to_string(),
             ),
-            (zbus::zvariant::Value::from("deny"), "Deny".to_string()),
+            (
+                zbus::zvariant::Value::from("deny"),
+                "Deny".to_string(),
+            ),
         ];
         let hints: HashMap<String, zbus::zvariant::Value<'static>> = HashMap::new();
-        // capped: a stuck notification daemon must not hold up Request
-        match tokio::time::timeout(
-            Duration::from_secs(5),
-            proxy.notify(&title, &body, "", actions, hints, 0),
-        )
-        .await
-        {
+        let connection = self.connection.clone();
+        // Capped at 5s: a stuck notification daemon must not hold up Request.
+        // The timer lives inside the spawned task, where a reactor exists.
+        let outcome = handle
+            .spawn(async move {
+                let Ok(proxy) = NotificationsProxy::builder(&connection).build().await else {
+                    return Err("no notification daemon".to_string());
+                };
+                match tokio::time::timeout(
+                    Duration::from_secs(5),
+                    proxy.notify(&title, &body, "", actions, hints, 0),
+                )
+                .await
+                {
+                    Ok(Ok(notification_id)) => Ok(notification_id),
+                    Ok(Err(e)) => Err(format!("notification failed: {e}")),
+                    Err(_) => Err("notification timed out".to_string()),
+                }
+            })
+            .await;
+        match outcome {
             Ok(Ok(notification_id)) => {
                 self.state
                     .lock()
                     .await
                     .map_notification(notification_id, id.to_string());
             }
-            Ok(Err(e)) => {
-                eprintln!("hitl-gate: desktop notification unavailable: {e}");
+            Ok(Err(msg)) => {
+                eprintln!("hitl-gate: desktop notification unavailable: {msg}");
             }
             Err(_) => {
-                eprintln!("hitl-gate: desktop notification timed out");
+                eprintln!("hitl-gate: desktop notification task failed");
             }
         }
     }
