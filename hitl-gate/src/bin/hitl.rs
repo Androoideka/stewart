@@ -75,8 +75,14 @@ fn main() -> ExitCode {
                     println!("age:     {}", format_age(e.age_secs));
                     println!("summary: {}", e.summary);
                     println!("detail:  {}", e.detail);
-                    if !e.reason.is_empty() {
-                        println!("reason:  {}", e.reason);
+                    if e.status != "pending" {
+                        // The reason lives on the Status endpoint, not in
+                        // the List entries.
+                        if let Some(res) = client.status(&e.id).await? {
+                            if !res.reason.is_empty() {
+                                println!("reason:  {}", res.reason);
+                            }
+                        }
                     }
                 }
                 Cmd::Approve { id, reason } => {
