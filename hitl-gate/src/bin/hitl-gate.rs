@@ -13,16 +13,19 @@ async fn main() -> anyhow::Result<()> {
     let connection = zbus::Connection::session()
         .await
         .map_err(|e| anyhow::anyhow!("cannot connect to the session bus: {e}"))?;
-    connection
-        .request_name(BUS_NAME)
-        .await
-        .map_err(|e| anyhow::anyhow!("cannot own {BUS_NAME}: {e}"))?;
-
+    // Register the object before taking the name: clients that watch
+    // NameOwnerChanged start introspecting the moment the name appears,
+    // and an introspection landing before the object is registered fails
+    // (the gate used to lose that race on slow machines).
     // a standalone emitter (the macro bakes the interface name into the
     // generated signal methods), then register the interface
     let emitter = zbus::object_server::SignalEmitter::new(&connection, OBJECT_PATH)?.to_owned();
     let gate = Gate::new(state.clone(), connection.clone(), emitter.clone());
     connection.object_server().at(OBJECT_PATH, gate).await?;
+    connection
+        .request_name(BUS_NAME)
+        .await
+        .map_err(|e| anyhow::anyhow!("cannot own {BUS_NAME}: {e}"))?;
 
     tokio::spawn(action_monitor(
         connection.clone(),
