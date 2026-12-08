@@ -16,31 +16,46 @@ use std::process::ExitCode;
 /// The interface contract for `--help`. The harness always invokes
 /// `agent-shell -c <command>`, so the agent reaches this by running
 /// `--help` as the command; a human on the host runs `agent-shell --help`.
-const HELP: &str = r#"agent-shell — one bash-shaped surface; the first token selects the privilege tier
+const HELP: &str = r#"agent-shell — one bash surface with four privilege tiers
 
-TIERS
-  <command>                          pen: bwrap fence — host ro, project rw at its real path,
-                                     no network, $HOME and /root masked (global gitconfig
-                                     readable), fresh /tmp per call
-  sandbox <command>                  the project's provisioned container (podman, stewart-<hash>)
-  local [--reason <text>] [--] <command>
-                                     host as the current user, human-approved (hitl-gate)
-  root  [--reason <text>] [--] <command>
-                                     host as root, human-approved + sudo password prompt
+The shell is invoked as `agent-shell -c "<command>"`. The first token of the command picks the tier.
 
-LOCAL/ROOT
-  --reason <text>   one-liner the human sees (optional; defaults to the command)
-  --                end of options; required when the command starts with '-'
-  blocks until the human decides: hitl list · hitl approve <id> · hitl deny <id>
-  a request lives exactly as long as its caller (abort = cancelled)
+Tiers
+* pen <command>
+  Default. bwrap fence. Host is read-only, the project is read-write at its real path, no network.
+  $HOME and /root are masked with tmpfs, ~/.gitconfig is re-bound read-only. Fresh /tmp per call.
+  Example: agent-shell -c "ls -la"
 
-EXIT CODES
-  0/N   the command's own exit code
-  3     denied by the human
-  4     cancelled / gate unavailable
+* sandbox <command>
+  Runs in the project's provisioned podman container stewart-<hash>. No network.
+  The tier only execs; the container must already exist. Provisioning is outside this crate.
+  Example: agent-shell -c "sandbox npm run build"
 
-FENCE TRAILER (pen only, on a fence-caused failure)
-  [pen] exit N; read-only host (project rw) — writes outside the project require local or root
+* local [--reason <text>] [--] <command>
+  Runs on the host as the current user after human approval via hitl-gate.
+  Example: agent-shell -c "local --reason 'install deps' apt update"
+
+* root [--reason <text>] [--] <command>
+  Runs on the host as root after human approval and a sudo password prompt.
+  Example: agent-shell -c "root --reason 'restart service' systemctl restart nginx"
+
+Local / root notes
+* --reason is a one-liner shown to the human. It defaults to the command truncated to 80 chars.
+* -- ends option parsing. Required when the command starts with '-'.
+* The request blocks until the human decides: hitl list, hitl approve <id>, hitl deny <id>.
+* A request lives exactly as long as its caller. If the caller disconnects the request is cancelled.
+
+Exit codes
+* 0/N — command exit code when approved
+* 3 — denied by human
+* 4 — cancelled or gate unavailable
+
+Pen failure signalling
+* Fence-caused errors append: [pen] exit N; read-only host (project rw) — writes outside the project require local or root
+* Exit 0 can still mean an earlier command in a pipeline hit a permission error.
+
+Debug
+* STEWART_DEBUG_LOG=<file> logs the bwrap and podman argv.
 "#;
 
 fn main() -> ExitCode {
