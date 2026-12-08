@@ -21,21 +21,25 @@ agent-shell -c "<command>"
 * **pen** — default, no prefix
 
   Example: `agent-shell -c "ls -la"`
+
   bwrap fence with host read-only, project read-write at its real path, no network. `$HOME` and `/root` are masked with tmpfs. `~/.gitconfig` is re-bound read-only so agent commits keep user identity.
 
 * **sandbox**
 
   Example: `agent-shell -c "sandbox npm run build"`
+
   Executes in the project's provisioned podman container. The container name is `stewart-<first 12 hex of sha256(canonical project path)>`. The tier only execs into a container that's already been configured for the working project, it does not create, rebuild or garbage collect containers.
 
 * **local**
 
   Example: `agent-shell -c "local --reason 'fix build' make"`
+
   Runs on the host as the current user after human approval via the gate.
 
 * **root**
 
   Example: `agent-shell -c "root --reason 'restart service' systemctl restart nginx"`
+
   Runs on the host as root after human approval via the gate and a sudo password prompt.
 
 Only `local` and `root` accept options. `--reason <text>` sets the one-liner shown to the human. `--` ends option parsing. Any other option is a grammar error.
