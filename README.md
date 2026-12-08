@@ -1,164 +1,117 @@
 # Stewart
 
-Named after Patrick Stewart — a steward looks after what isn't his, and so
-does this.
+Stewart is a specialised shell designed for agent use. It can be hooked into any harness that exposes bash or shell to an agent. The shell allows agent commands that need human trust to be reviewed, while relying on the existing infrastructure of bash parsing and unix permissions.
 
-The sandboxing + host-elevation layer for the agent on this host (CachyOS,
-KDE Plasma, rootless podman). One Rust workspace, three crates:
+The workspace contains three crates:
 
-- **agent-shell** — the shell: tier router + pen + sandbox + elevation, all in-process
-- **hitl-gate** — the approval gate: daemon + `hitl` CLI
-- **elevation-protocol** — the shared D-Bus contract
+* `agent-shell` — tier router, pen, sandbox exec, elevation
+* `hitl-gate` — human-in-the-loop approval daemon and `hitl` CLI
+* `elevation-protocol` — shared D-Bus contract
 
-## The shell surface
+## Use
 
-One tool — the harness's `bash`, with `shellPath` → `agent-shell`
-(`agent-shell -c <command>`, cwd = the project). The privilege tier is an
-optional command prefix:
+The harness (currently designed for pi) invokes the shell as:
 
-| Command | Tier | Control |
-|---|---|---|
-| `<cmd>` (bare) | **pen**: host read-only reference, project rw at its real path, no network, `$HOME`/`/root` masked | the pen (no approval) |
-| `sandbox <cmd>` | the project's container: approved toolchain, no network, frozen | the container's isolation + the approved image |
-| `local [--reason <text>] [--] <cmd>` | the host, current user, unfenced | the human (the gate) |
-| `root [--reason <text>] [--] <cmd>` | the host, root, via sudo + askpass | the human (the gate) + the local sudo prompt |
+```
+agent-shell -c "<command>"
+```
 
-Only `local`/`root` parse options (`--reason`, `--`); any other option is
-a grammar error — the tier is the privilege. In the pen and sandbox tiers
-everything is opaque. The standard host file tools are not active
-(`defaultTools: ["bash"]`): every byte the agent touches goes through the
-shell.
+### Tiers
 
-## The pen
+* **pen** — default, no prefix
+  `agent-shell -c "ls -la"`
+  bwrap fence with host read-only, project read-write at its real path, no network. `$HOME` and `/root` are masked with tmpfs. `~/.gitconfig` is re-bound read-only so agent commits keep user identity.
 
-bwrap, fully unshared (user/pid/ipc/uts/cgroup/net), the caller's own uid:
+* **sandbox**
+  `agent-shell -c "sandbox npm run build"`
+  Executes in the project's provisioned podman container. The container name is `stewart-<first 12 hex of sha256(canonical project path)>`. The tier only execs into a container that's already been configured for the working project, it does not create, rebuild or garbage collect containers.
 
-- the project rw at its real path (binds last);
-- `$HOME` and `/root` masked with fresh tmpfs;
-- everything else read-only: `--ro-bind / /` plus every real mount point
-  from `/proc/self/mountinfo` (the scan is load-bearing on this host:
-  `/home` is a separate btrfs subvolume);
-- `/tmp` a fresh writable tmpfs; `/run*` and network-backed FUSE mounts
-  masked; file mount points `--remount-ro`.
+* **local**
+  `agent-shell -c "local --reason 'fix build' make"`
+  Runs on the host as the current user after human approval via the gate.
 
-On a pen-caused failure (matched on stderr patterns, regardless of exit
-code) the shell appends a trailer that teaches the boundary:
+* **root**
+  `agent-shell -c "root --reason 'restart service' systemctl restart nginx"`
+  Runs on the host as root after human approval via the gate and a sudo password prompt.
 
-    [pen] exit 1; read-only host (project rw) — writes outside the project require local or root
+Only `local` and `root` accept options. `--reason <text>` sets the one-liner shown to the human. `--` ends option parsing. Any other option is a grammar error.
 
-Debug: `STEWART_DEBUG_LOG=<file>` appends the exact bwrap/podman argv.
+Exit codes:
+* `0`/`N` — command exit code when approved
+* `3` — denied by human
+* `4` — cancelled or gate unavailable
 
-## The sandbox (the container)
+## Pen
 
-One container per project: `stewart-<sha256(realpath(project))[:12]>`,
-`--network=none`, the project rw at the same path, a per-project home dir
-at `/home/agent`, `--userns=keep-id` + `exec --user $(id -u)`. The image
-is built from the project's `.sandbox/Containerfile` — nothing injected;
-commands run via `/bin/sh`.
+The pen is a bwrap invocation:
 
-Provisioning flow (the only way the environment changes):
+* unshare user, pid, ipc, uts, cgroup, net
+* `--ro-bind / /` plus per-mount binds from `/proc/self/mountinfo`
+* `--tmpfs /tmp`, `--tmpfs /run`
+* $HOME is masked with tmpfs, with ~/.gitconfig re-bound read-only if it exists
+* `--tmpfs /root`
+* `--bind <project>` last, project rw
+* `--die-with-parent --new-session`
 
-1. The agent writes `.sandbox/Containerfile` (`FROM` + toolchain `RUN`
-   lines + project deps baked at `/deps` from the lockfiles).
-2. The agent links the baked dep dirs into the project (`ln -s
-   /deps/node_modules node_modules`).
-3. The agent requests: `local --reason "…" sandbox-provision
-   .sandbox/Containerfile`. The human reads the Containerfile and decides
-   (desktop notification or the `hitl` CLI).
-4. On approval, `sandbox-provision` builds the image (`podman build --net
-   slirp4netns`, the file as-is) and creates the container.
+Mount rules:
+* non-directory mounts → `--remount-ro`
+* `/dev/*`, `/tmp/*`, `/run/*` → `--tmpfs`
+* `fuse.*` mounts → `--tmpfs`
+* everything else → `--ro-bind`
 
-Frozen: no runtime installs (no network). A new dependency is a
-Containerfile change + re-provision. The container is disposable — a
-missing container is recreated from the image (no new approval); a missing
-image is a re-provision.
+On a fence-caused failure the shell appends a trailer to stderr:
+```
+[pen] exit N; read-only host (project rw) — writes outside the project require local or root
+```
+For exit 0 it notes a permission error in a pipeline.
 
-## The gate
+`STEWART_DEBUG_LOG=<file>` logs the bwrap argv. bwrap args are not configurable yet.
 
-`hitl-gate` runs as a user service on the session bus
-(`org.hitl.elevation`, path `/elevation`; the names live in the protocol
-crate). It is a consent layer, not an enforcement layer: it registers a
-described action, shows it to the human, records the decision, and never
-runs anything. The binding between what was described and what happens is
-the caller's responsibility — for agent-shell it is structural (the
-approved command string is executed verbatim).
+## Sandbox
 
-The interface (in the protocol crate):
+The sandbox tier is exec-only.
 
-    Request(summary, detail) -> id     summary: one-liner for the human
-                                       detail:  full text of the request
-    List() -> entries                  id, summary, age, status
-    Resolve(id, approve|deny, reason)
-    Resolved(id, decision, reason)     signal
+* Checks `podman container exists stewart-<hash>`
+* Starts the container if stopped
+* Runs `podman exec --user $(id -u) -w <project> <container> sh -c "<command>"`
 
-The caller composes the message — agent-shell: summary = the --reason if
-given, else the command truncated; detail = the full command. How a
-request is presented (notification title, body, urgency, timeout) is the
-gate's policy, not the caller's.
+If the container is missing the tier prints a message and exits 1. Provisioning, image build and network policy are handled outside this crate.
 
-A request lives exactly as long as its caller: the gate records the
-caller's unique bus name at `Request` and watches the broker's
-`NameOwnerChanged` signal — when the caller disconnects (agent killed,
-harness timeout), the request is dropped as `cancelled`; while the caller
-waits, it waits. The gate never times requests out. It holds pending
-requests in memory + a bounded history (100). The session bus is the
-per-user boundary (/run/user/UID is 0700); no policy file.
+`STEWART_DEBUG_LOG` logs the podman argv.
 
-The local/root tiers of agent-shell register the request, block on the
-`Resolved` signal (no timeout), and watch the gate's bus name. On approval
-the local tier runs the command as the user (no pen — the approval is the
-control); the root tier runs it via `SUDO_ASKPASS=sudo-askpass sudo -A`
-(kdialog prompt; the password never touches the shell). Two prompts by
-design: the gate asks "is this action OK?", sudo asks "prove you are the
-admin" — consent and authentication are separate decisions. Exit contract:
-`0`/`N` approved · `3` denied · `4` cancelled / gate unavailable.
+## Gate
 
-An approved command can do anything a user (or root) command can —
-including resolving another request over the bus. That is by design: the
-human approved the exact command, so approving a request from an approved
-command is what was approved.
+`hitl-gate` owns `org.hitl.elevation` on the session bus at `/elevation`.
 
-The human's surface:
+A request contains a summary and the full command detail. The gate:
+* assigns a random id `r` + 12 hex
+* emits `Requested`
+* shows a desktop notification, best-effort with 5 s timeout
+* records the caller's bus name and drops the request as `cancelled` when the caller disconnects
+* keeps pending in memory and a bounded history of 100
 
-    hitl list [--json]
-    hitl show <id>
-    hitl approve <id> [--reason <text>]
-    hitl deny <id> [--reason <text>]
+`agent-shell` for local/root:
+* registers request with summary = `--reason` or truncated command, detail = full command
+* waits for `Resolved`
+* on approve runs the command directly for local, or via `SUDO_ASKPASS=sudo-askpass sudo -A` for root
 
-Resolution can come from the notification's action buttons or the CLI —
-same D-Bus method. Headless: the gate logs and continues; the CLI is the
-surface.
+Human CLI:
 
-## Layout
+```
+hitl list [--json]
+hitl show <id>
+hitl approve <id> [--reason <text>]
+hitl deny <id> [--reason <text>]
+```
 
-    Cargo.toml           workspace
-    elevation-protocol/  the D-Bus contract + client
-    agent-shell/         the shell (router, pen, sandbox, elevation, sudo-askpass)
-    hitl-gate/           the gate (daemon, hitl CLI)
-
-The workspace builds four binaries: agent-shell, hitl-gate, hitl,
-sudo-askpass.
+Resolution can come from notification buttons or the CLI.
 
 ## Security notes
 
-- The agent's autonomous network surface is zero; the only networked
-  moment is the approved host-side image build (outbound-only by default).
-- The pen and the container have no session-bus socket (/run is masked) —
-  they cannot reach the gate at all.
-- What bwrap does not protect against: a world-writable file outside the
-  project (a read-only bug in the host).
-- Extensions are trusted host code: the pen and the container control the
-  agent's execution, not the harness's extensions.
+* The agent has no autonomous network access. Pen and sandbox have no session bus.
+* The gate is consent only. The caller is responsible for binding the described action to the executed command. As the canonical implementation of a caller, agent-shell treats the command after the first token as opaque and forwards it to the gate and then to bash without any parsing.
+* bwrap does not protect against world-writable files outside the project.
 
-## Status
+## Dedication
 
-- [x] workspace + protocol + grammar + pen (E2E in the dev container)
-- [x] hitl-gate (daemon, CLI; E2E on a private session bus)
-- [x] sandbox + local/root tiers in agent-shell (E2E on a private session bus)
-- [ ] sandbox tier E2E on the host (no podman in the dev container)
-- [ ] future pi extension: TUI for hitl requests
-
-Open: pi-durable "approve later" (async tool results — a harness feature),
-image GC for deleted projects (manual prune; live projects prune on
-provision), confidential dirs (hardcoded `$HOME`/`/root` in v1; config
-later).
+In memory of Patrick Stewart.
