@@ -8,6 +8,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
+use crate::supervisor::Supervisor;
+
 /// stderr patterns that indicate a pen-caused failure (matched regardless
 /// of exit code).
 const FENCE_PATTERNS: &[&str] = &[
@@ -119,7 +121,7 @@ pub fn mount_binds(mountinfo: &str) -> Vec<String> {
 
 /// The $HOME binds: a fresh tmpfs mask, plus the global git config
 /// ro-bound back so pen commits carry the user's identity. Read-only in
-/// the pen — modifying it requires local or root.
+/// the pen — modifying it requires host or sudo.
 pub fn home_binds(home: &str) -> Vec<String> {
     let mut binds = vec!["--tmpfs".to_string(), home.to_string()];
     let gitconfig = format!("{home}/.gitconfig");
@@ -136,6 +138,7 @@ pub fn bwrap_argv(
     project: &Path,
     command: &str,
     positional: &[String],
+    supervisor: &Supervisor,
 ) -> Result<Vec<String>, String> {
     let mountinfo = fs::read_to_string("/proc/self/mountinfo")
         .map_err(|e| format!("agent-shell: cannot read /proc/self/mountinfo: {e}"))?;
@@ -171,6 +174,14 @@ pub fn bwrap_argv(
     argv.push("/tmp".into());
     argv.push("--tmpfs".into());
     argv.push("/run".into());
+    argv.push("--dir".into());
+    argv.push("/tmp/stewart-shims".into());
+    argv.push("--ro-bind".into());
+    argv.push(supervisor.shim_dir().to_string_lossy().into_owned());
+    argv.push("/tmp/stewart-shims".into());
+    argv.push("--ro-bind".into());
+    argv.push(supervisor.socket_host_path().to_string_lossy().into_owned());
+    argv.push("/run/stewart.sock".into());
     if let Ok(home) = std::env::var("HOME")
         && !home.is_empty()
     {
@@ -196,10 +207,18 @@ pub fn bwrap_argv(
 /// Run the command in the pen. Returns the command's exit code (plus the
 /// pen trailer on a pen-caused failure).
 pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
-    let argv = match bwrap_argv(project, command, positional) {
+    let supervisor = match Supervisor::start(project, command) {
+        Ok(s) => s,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return ExitCode::from(2);
+        }
+    };
+    let argv = match bwrap_argv(project, command, positional, &supervisor) {
         Ok(argv) => argv,
         Err(msg) => {
             eprintln!("{msg}");
+            supervisor.stop();
             return ExitCode::from(2);
         }
     };
@@ -244,11 +263,14 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
         Ok(f) => f,
         Err(e) => {
             eprintln!("agent-shell: cannot create stderr file: {e}");
+            supervisor.stop();
             return ExitCode::from(2);
         }
     };
     let mut child = match Command::new(&argv[0])
         .args(&argv[1..])
+        .env("STEWART_SUPERVISOR_SOCK", "/run/stewart.sock")
+        .env("PATH", format!("/tmp/stewart-shims:{}", std::env::var("PATH").unwrap_or_default()))
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
         .stderr(Stdio::piped())
@@ -258,6 +280,7 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!("agent-shell: cannot start bwrap: {e}");
             let _ = fs::remove_file(&err_path);
+            supervisor.stop();
             return ExitCode::from(2);
         }
     };
@@ -267,6 +290,7 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
             let _ = child.wait();
             eprintln!("agent-shell: no stderr pipe");
             let _ = fs::remove_file(&err_path);
+            supervisor.stop();
             return ExitCode::from(2);
         }
     };
@@ -289,10 +313,12 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!("agent-shell: wait failed: {e}");
             let _ = fs::remove_file(&err_path);
+            supervisor.stop();
             return ExitCode::from(2);
         }
     };
     teer.join().ok();
+    supervisor.stop();
     let stderr = fs::read_to_string(&err_path).unwrap_or_default();
     let _ = fs::remove_file(&err_path);
 
@@ -313,7 +339,7 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
             );
         } else {
             eprintln!(
-                "[pen] exit {rc}; read-only host (project rw) — writes outside the project require local or root"
+                "[pen] exit {rc}; read-only host (project rw) — writes outside the project require host or sudo"
             );
         }
     }

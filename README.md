@@ -4,7 +4,7 @@ Stewart is a specialised shell designed for agent use. It can be hooked into any
 
 The workspace contains three crates:
 
-* `agent-shell` — tier router, pen, sandbox exec, elevation
+* `agent-shell` — pen, supervisor, shims (`host`, `sudo`, `sandbox`)
 * `hitl-gate` — human-in-the-loop approval daemon and `hitl` CLI
 * `elevation-protocol` — shared D-Bus contract
 
@@ -16,38 +16,43 @@ The harness (currently designed for pi) invokes the shell as:
 agent-shell -c "<command>"
 ```
 
-### Tiers
+### Pen and shims
 
-* **pen** — default, no prefix
+The command runs in the pen by default, with no prefix.
 
-  Example: `agent-shell -c "ls -la"`
+Example: `agent-shell -c "ls -la"`
 
-  bwrap fence with host read-only, project read-write at its real path, no network. `$HOME` and `/root` are masked with tmpfs. `~/.gitconfig` is re-bound read-only so agent commits keep user identity.
+bwrap fence with host read-only, project read-write at its real path, no network. `$HOME` and `/root` are masked with tmpfs. `~/.gitconfig` is re-bound read-only so agent commits keep user identity.
+
+Three shims inside the pen run one argv outside the fence:
+
+* **host**
+
+  Example: `agent-shell -c "host --reason 'fix build' make"`
+
+  Runs on the host as the current user after human approval via the gate.
+
+* **sudo**
+
+  Example: `agent-shell -c "sudo --reason 'restart service' systemctl restart nginx"`
+
+  Runs on the host as root after human approval via the gate and a sudo password prompt. Only the shim's argv is privileged; the rest of the chain stays in the pen.
 
 * **sandbox**
 
   Example: `agent-shell -c "sandbox npm run build"`
 
-  Executes in the project's provisioned podman container. The container name is `stewart-<first 12 hex of sha256(canonical project path)>`. The tier only execs into a container that's already been configured for the working project, it does not create, rebuild or garbage collect containers.
+  Runs `podman exec` in the project's provisioned podman container. The container name is `stewart-<first 12 hex of sha256(canonical project path)>`. The shim only execs into a container that's already been configured for the working project, it does not create, rebuild or garbage collect containers. No approval (no privilege).
 
-* **local**
+Shims run one argv directly (no shell). Use `host bash -c '…'`, `sudo bash -c '…'`, or `sandbox sh -c '…'` for shell features. Redirections are performed by the pen bash, so they stay in the pen.
 
-  Example: `agent-shell -c "local --reason 'fix build' make"`
-
-  Runs on the host as the current user after human approval via the gate.
-
-* **root**
-
-  Example: `agent-shell -c "root --reason 'restart service' systemctl restart nginx"`
-
-  Runs on the host as root after human approval via the gate and a sudo password prompt.
-
-Only `local` and `root` accept options. `--reason <text>` sets the one-liner shown to the human. `--` ends option parsing. Any other option is a grammar error.
+Only `host` and `sudo` accept options. `--reason <text>` sets the one-liner shown to the human (summary always includes the argv). `--` ends option parsing. Any other option is an error.
 
 Exit codes:
 * `0`/`N` — command exit code when approved
 * `3` — denied by human
 * `4` — cancelled or gate unavailable
+* `1` — sandbox container not provisioned
 
 ## Pen
 
@@ -58,6 +63,7 @@ The pen is a bwrap invocation:
 * `--tmpfs /tmp`, `--tmpfs /run`
 * $HOME is masked with tmpfs, with ~/.gitconfig re-bound read-only if it exists
 * `--tmpfs /root`
+* shim dir and supervisor socket ro-bound in (see below)
 * `--bind <project>` last, project rw
 * `--die-with-parent --new-session`
 
@@ -69,21 +75,25 @@ Mount rules:
 
 On a fence-caused failure the shell appends a trailer to stderr:
 ```
-[pen] exit N; read-only host (project rw) — writes outside the project require local or root
+[pen] exit N; read-only host (project rw) — writes outside the project require host or sudo
 ```
 For exit 0 it notes a permission error in a pipeline.
 
 `STEWART_DEBUG_LOG=<file>` logs the bwrap argv. bwrap args are not configurable yet.
 
+### Supervisor
+
+`agent-shell` stays alive as the parent while the pen runs. It listens on a unix socket ro-bound into the pen at `/run/stewart.sock`, and ro-binds the `elevate` shim binary (as `host`, `sudo`, `sandbox`) at `/stewart-shims`. A shim sends one argv snapshot to the parent and proxies stdin/stdout/stderr; the parent files the gate request (host/sudo) or execs (sandbox), then spawns the command outside the pen and streams it back. The shim never executes the command, and the gate never does either.
+
 ## Sandbox
 
-The sandbox tier is exec-only.
+The sandbox shim is exec-only.
 
 * Checks `podman container exists stewart-<hash>`
 * Starts the container if stopped
-* Runs `podman exec --user $(id -u) -w <project> <container> sh -c "<command>"`
+* Runs `podman exec --user $(id -u) -w <project> <container> <argv…>`
 
-If the container is missing the tier prints a message and exits 1. Provisioning, image build and network policy are handled outside this crate.
+If the container is missing the shim prints a message and exits 1. Provisioning, image build and network policy are handled outside this crate.
 
 `STEWART_DEBUG_LOG` logs the podman argv.
 
@@ -98,10 +108,10 @@ A request contains a summary and the full command detail. The gate:
 * records the caller's bus name and drops the request as `cancelled` when the caller disconnects
 * keeps pending in memory and a bounded history of 100
 
-`agent-shell` for local/root:
-* registers request with summary = `--reason` or truncated command, detail = full command
+`agent-shell` for host/sudo:
+* registers request with summary = argv (plus `--reason`), detail = tier, argv, cwd, reason and the original command
 * waits for `Resolved`
-* on approve runs the command directly for local, or via `SUDO_ASKPASS=sudo-askpass sudo -A` for root
+* on approve runs the argv directly for host, or via `SUDO_ASKPASS=sudo-askpass sudo -A -- <argv…>` for sudo
 
 Human CLI:
 
@@ -117,7 +127,7 @@ Resolution can come from notification buttons or the CLI.
 ## Security notes
 
 * The agent has no autonomous network access. Pen and sandbox have no session bus.
-* The gate is consent only. The caller is responsible for binding the described action to the executed command. As the canonical implementation of a caller, agent-shell treats the command after the first token as opaque and forwards it to the gate and then to bash without any parsing.
+* The gate is consent only. The caller is responsible for binding the described action to the executed command. As the canonical implementation of a caller, agent-shell uses the same argv snapshot for the gate detail and for the spawn, and never re-parses it.
 * bwrap does not protect against world-writable files outside the project.
 
 ## Dedication

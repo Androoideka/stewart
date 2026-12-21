@@ -26,7 +26,7 @@ fn main() -> ExitCode {
     let x11 = std::env::var("DISPLAY").is_ok();
     if !wayland && !x11 {
         eprintln!(
-            "sudo-askpass: no display found (WAYLAND_DISPLAY and DISPLAY unset) — cannot prompt for a password; headless systems cannot use the root tier"
+            "sudo-askpass: no display found (WAYLAND_DISPLAY and DISPLAY unset) — cannot prompt for a password; headless systems cannot use the sudo shim"
         );
         return ExitCode::FAILURE;
     }

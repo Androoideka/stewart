@@ -50,3 +50,4 @@ jobs:
             target/release/sudo-askpass
             target/release/hitl-gate
             target/release/hitl
+            target/release/elevate

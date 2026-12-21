@@ -1,6 +1,6 @@
 [package]
 name = "agent-shell"
-description = "The agent's shell: one bash-shaped surface, four privilege tiers"
+description = "The agent's shell: pen by default, host/sudo/sandbox shims inside the pen"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,10 +9,16 @@ license.workspace = true
 name = "sudo-askpass"
 path = "src/bin/sudo-askpass.rs"
 
+[[bin]]
+name = "elevate"
+path = "src/bin/elevate.rs"
+
 [dependencies]
 elevation-protocol = { path = "../elevation-protocol" }
 anyhow = { workspace = true }
 zbus = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true }
 sha2 = { workspace = true }
 futures-util = { workspace = true }

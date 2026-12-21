@@ -1,57 +1,53 @@
-//! The agent's shell: one bash-shaped surface, four privilege tiers
-//! selected by an optional command prefix (pen, sandbox, local, root).
-//!
-//! Harness contract: `agent-shell -c <command>`, cwd = the project.
-//! Abort: the harness SIGKILLs the process group; the shell is the group
-//! leader, so the pen dies with it and the gate connection closes — the
-//! request is cancelled.
-
-mod elevation;
-mod grammar;
-mod pen;
-mod sandbox;
+//! The agent's shell: one bash surface, pen by default, with `host`,
+//! `sudo` and `sandbox` shims inside the pen that ask the parent to run
+//! one argv outside the fence (host/sudo via the gate, sandbox via
+//! podman exec). Harness contract: `agent-shell -c <command>`, cwd =
+//! the project. Abort: the harness SIGKILLs the process group; the shell
+//! is the group leader, so the pen dies with it and the supervisor
+//! socket closes — pending gate requests are cancelled.
 
 use std::process::ExitCode;
+
+use agent_shell::pen;
 
 /// The interface contract for `--help`. The harness always invokes
 /// `agent-shell -c <command>`, so the agent reaches this by running
 /// `--help` as the command; a human on the host runs `agent-shell --help`.
-const HELP: &str = r#"agent-shell — one bash surface with four privilege tiers
+const HELP: &str = r#"agent-shell — one bash surface, pen by default
 
-The shell is invoked as `agent-shell -c "<command>"`. The first token of the command picks the tier.
+The shell is invoked as `agent-shell -c "<command>"`. The command runs in
+the bwrap pen: host read-only, the project read-write at its real path,
+no network, $HOME and /root masked (tmpfs), ~/.gitconfig re-bound
+read-only. Fresh /tmp per call.
 
-Tiers
-* pen <command>
-  Default. bwrap fence. Host is read-only, the project is read-write at its real path, no network.
-  $HOME and /root are masked with tmpfs, ~/.gitconfig is re-bound read-only. Fresh /tmp per call.
-  Example: agent-shell -c "ls -la"
+Shims inside the pen run one argv outside the fence:
+* host [--reason <text>] [--] <command>
+  Runs on the host as the current user after human approval via hitl-gate.
+  Example: agent-shell -c "host --reason 'install deps' apt update"
+
+* sudo [--reason <text>] [--] <command>
+  Runs on the host as root after human approval and a sudo password
+  prompt. Only this one command is privileged; the rest of the chain
+  stays in the pen.
+  Example: agent-shell -c "sudo --reason 'restart service' systemctl restart nginx"
 
 * sandbox <command>
-  Runs in the project's provisioned podman container stewart-<hash>. No network.
-  The tier only execs; the container must already exist. Provisioning is outside this crate.
+  Runs in the project's provisioned podman container stewart-<hash>.
+  No approval (no privilege), but the container must already exist.
   Example: agent-shell -c "sandbox npm run build"
 
-* local [--reason <text>] [--] <command>
-  Runs on the host as the current user after human approval via hitl-gate.
-  Example: agent-shell -c "local --reason 'install deps' apt update"
-
-* root [--reason <text>] [--] <command>
-  Runs on the host as root after human approval and a sudo password prompt.
-  Example: agent-shell -c "root --reason 'restart service' systemctl restart nginx"
-
-Local / root notes
-* --reason is a one-liner shown to the human. It defaults to the command truncated to 80 chars.
-* -- ends option parsing. Required when the command starts with '-'.
-* The request blocks until the human decides: hitl list, hitl approve <id>, hitl deny <id>.
-* A request lives exactly as long as its caller. If the caller disconnects the request is cancelled.
+Shims run one argv directly (no shell). Use `host bash -c '…'`,
+`sudo bash -c '…'`, or `sandbox sh -c '…'` for shell features.
+Redirections are performed by the pen bash, so they stay in the pen.
+--reason is a one-liner shown to the human. It defaults to the argv.
+-- ends option parsing. Only host/sudo accept options.
 
 Exit codes
-* 0/N — command exit code when approved
-* 3 — denied by human
-* 4 — cancelled or gate unavailable
+* 0/N — command exit code (3 denied, 4 cancelled/gate unavailable for
+  host/sudo segments; 1 sandbox not provisioned, 4 podman missing)
 
 Pen failure signalling
-* Fence-caused errors append: [pen] exit N; read-only host (project rw) — writes outside the project require local or root
+* Fence-caused errors append: [pen] exit N; read-only host (project rw) — writes outside the project require host or sudo
 * Exit 0 can still mean an earlier command in a pipeline hit a permission error.
 
 Debug
@@ -87,25 +83,5 @@ fn main() -> ExitCode {
         }
     };
 
-    let parsed = match grammar::parse(command) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("agent-shell: {e}");
-            return ExitCode::from(2);
-        }
-    };
-
-    match parsed.tier {
-        grammar::Tier::Pen => pen::run(&project, &parsed.command, positional),
-        grammar::Tier::Sandbox => sandbox::run(&project, &parsed.command),
-        grammar::Tier::Local | grammar::Tier::Root => {
-            let root = parsed.tier == grammar::Tier::Root;
-            let reason = parsed.reason.clone().unwrap_or_default();
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("tokio runtime");
-            rt.block_on(elevation::run(&parsed.command, root, &reason, positional))
-        }
-    }
+    pen::run(&project, command, positional)
 }
