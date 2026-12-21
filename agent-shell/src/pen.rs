@@ -134,6 +134,26 @@ pub fn home_binds(home: &str) -> Vec<String> {
 }
 
 /// Build the full bwrap argv for `command` (project directory `project`).
+/// The bwrap flags that expose the shims and the supervisor socket inside
+/// the pen: bind the installed elevate binary at three names — the shim
+/// picks its tier from argv[0]'s basename — and the socket at a fixed
+/// path. bwrap creates the missing file destinations itself.
+pub fn shim_binds(shim_binary: &Path, socket: &Path) -> Vec<String> {
+    let mut v = vec![
+        "--dir".to_string(),
+        "/tmp/stewart-shims".to_string(),
+    ];
+    for name in ["host", "sudo", "sandbox"] {
+        v.push("--ro-bind".into());
+        v.push(shim_binary.to_string_lossy().into_owned());
+        v.push(format!("/tmp/stewart-shims/{name}"));
+    }
+    v.push("--ro-bind".into());
+    v.push(socket.to_string_lossy().into_owned());
+    v.push("/run/stewart.sock".to_string());
+    v
+}
+
 pub fn bwrap_argv(
     project: &Path,
     command: &str,
@@ -174,14 +194,7 @@ pub fn bwrap_argv(
     argv.push("/tmp".into());
     argv.push("--tmpfs".into());
     argv.push("/run".into());
-    argv.push("--dir".into());
-    argv.push("/tmp/stewart-shims".into());
-    argv.push("--ro-bind".into());
-    argv.push(supervisor.shim_dir().to_string_lossy().into_owned());
-    argv.push("/tmp/stewart-shims".into());
-    argv.push("--ro-bind".into());
-    argv.push(supervisor.socket_host_path().to_string_lossy().into_owned());
-    argv.push("/run/stewart.sock".into());
+    argv.extend(shim_binds(supervisor.shim_binary(), supervisor.socket_host_path()));
     if let Ok(home) = std::env::var("HOME")
         && !home.is_empty()
     {
@@ -391,6 +404,24 @@ fn shquote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shim_binds_mount_binary_at_three_names_and_socket() {
+        let binds = shim_binds(Path::new("/usr/bin/elevate"), Path::new("/tmp/x/supervisor.sock"));
+        let list: Vec<&str> = binds.iter().map(String::as_str).collect();
+        assert!(list.windows(2).any(|w| w == ["--dir", "/tmp/stewart-shims"]));
+        for name in ["host", "sudo", "sandbox"] {
+            let target = format!("/tmp/stewart-shims/{name}");
+            assert!(
+                list.windows(3).any(|w| w == ["--ro-bind", "/usr/bin/elevate", target.as_str()]),
+                "missing bind for {name}"
+            );
+        }
+        assert!(
+            list.windows(3)
+                .any(|w| w == ["--ro-bind", "/tmp/x/supervisor.sock", "/run/stewart.sock"])
+        );
+    }
 
     #[test]
     fn decodes_octal_escapes() {

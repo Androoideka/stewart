@@ -28,7 +28,7 @@ pub struct Supervisor {
     shutdown: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     dir: PathBuf,
-    shim_dir: PathBuf,
+    shim_binary: PathBuf,
     socket_host_path: PathBuf,
 }
 
@@ -42,6 +42,9 @@ impl Supervisor {
     pub fn start(project: &Path, original: &str) -> Result<Self, String> {
         let shim_binary = find_shim_binary()
             .ok_or_else(|| "agent-shell: elevate shim not found next to agent-shell (install it beside the binary)".to_string())?;
+        if !shim_binary.is_file() {
+            return Err(format!("agent-shell: elevate shim is not a file: {}", shim_binary.display()));
+        }
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -52,15 +55,6 @@ impl Supervisor {
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
-        }
-        let shim_dir = dir.join("shims");
-        fs::create_dir_all(&shim_dir).map_err(|e| format!("agent-shell: cannot create shim dir: {e}"))?;
-        for name in ["host", "sudo", "sandbox"] {
-            let dest = shim_dir.join(name);
-            if fs::hard_link(&shim_binary, &dest).is_err() {
-                fs::copy(&shim_binary, &dest)
-                    .map_err(|e| format!("agent-shell: cannot install {name} shim: {e}"))?;
-            }
         }
         let socket_host_path = dir.join("supervisor.sock");
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -81,13 +75,13 @@ impl Supervisor {
             shutdown,
             thread: Some(thread),
             dir,
-            shim_dir,
+            shim_binary,
             socket_host_path,
         })
     }
 
-    pub fn shim_dir(&self) -> &Path {
-        &self.shim_dir
+    pub fn shim_binary(&self) -> &Path {
+        &self.shim_binary
     }
 
     pub fn socket_host_path(&self) -> &Path {
