@@ -188,6 +188,10 @@ fn validate(r: &Request) -> Result<(), (u8, String)> {
     if !r.cwd.starts_with('/') {
         return Err((2, "supervisor: cwd is not absolute".into()));
     }
+    // Not a security control — the gate is the boundary, and any process
+    // in the pen can reach this socket directly. This exists so the common
+    // agent mistake `host ... sudo ...` fails fast with a correct error
+    // instead of burning a human approval on a doomed sudo-without-password.
     if let Some(name) = Path::new(&r.argv[0]).file_name().and_then(|s| s.to_str())
         && matches!(name, "host" | "sudo" | "sandbox")
     {
