@@ -57,6 +57,21 @@ impl Supervisor {
             let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
         }
         let socket_host_path = dir.join("supervisor.sock");
+        // Bind synchronously before returning: bwrap ro-binds this path
+        // into the pen, so the socket file must exist before the child
+        // starts, and a bind failure should surface here, not in a thread.
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("agent-shell: cannot build supervisor runtime: {e}"))?;
+        let listener = rt
+            .block_on(async { tokio::net::UnixListener::bind(&socket_host_path) })
+            .map_err(|e| format!("agent-shell: cannot bind supervisor socket: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&socket_host_path, fs::Permissions::from_mode(0o600));
+        }
         let shutdown = Arc::new(AtomicBool::new(false));
         let config = Config {
             project: project.to_path_buf(),
@@ -65,11 +80,7 @@ impl Supervisor {
         let thread_shutdown = shutdown.clone();
         let thread_socket_path = socket_host_path.clone();
         let thread = std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("tokio runtime");
-            rt.block_on(accept_loop(&thread_socket_path, config, thread_shutdown));
+            rt.block_on(accept_loop(listener, &thread_socket_path, config, thread_shutdown));
         });
         Ok(Self {
             shutdown,
@@ -111,19 +122,12 @@ fn find_shim_binary() -> Option<PathBuf> {
     })
 }
 
-async fn accept_loop(socket_path: &Path, config: Config, shutdown: Arc<AtomicBool>) {
-    let listener = match tokio::net::UnixListener::bind(socket_path) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("agent-shell: cannot bind supervisor socket: {e}");
-            return;
-        }
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600));
-    }
+async fn accept_loop(
+    listener: tokio::net::UnixListener,
+    socket_path: &Path,
+    config: Config,
+    shutdown: Arc<AtomicBool>,
+) {
     loop {
         if shutdown.load(Ordering::Relaxed) {
             break;
