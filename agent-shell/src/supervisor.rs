@@ -24,6 +24,12 @@ use crate::protocol::{
     self, FrameKind, Request, Tier, STREAM_STDERR, STREAM_STDIN, STREAM_STDOUT,
 };
 
+/// Cap on stdin bytes buffered while a gate decision is pending. A human
+/// can take arbitrarily long; without a cap a chatty pipe grows this
+/// process's memory without bound. Exceeding it fails the request rather
+/// than silently truncating the command's stdin after approval.
+const MAX_BUFFERED_STDIN: usize = 8 * 1024 * 1024;
+
 pub struct Supervisor {
     shutdown: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -243,6 +249,7 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
     // early. If the shim's socket dies first, drop the wait and never
     // spawn — a cancelled pen must not execute after approval.
     let mut buffered: std::collections::VecDeque<(FrameKind, Vec<u8>)> = std::collections::VecDeque::new();
+    let mut buffered_bytes = 0usize;
     let mut wait_fut = Box::pin(client.wait_resolved(&id));
     let decision = loop {
         tokio::select! {
@@ -254,7 +261,19 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
                 }
             },
             frame_res = read_frame(reader) => match frame_res {
-                Ok(frame) => buffered.push_back(frame),
+                Ok(frame) => {
+                    buffered_bytes += frame.1.len();
+                    if buffered_bytes > MAX_BUFFERED_STDIN {
+                        let _ = send_error(
+                            &mut writer,
+                            4,
+                            "supervisor: too much stdin while awaiting the decision — the command will not run",
+                        )
+                        .await;
+                        return;
+                    }
+                    buffered.push_back(frame);
+                }
                 Err(_) => return, // shim gone: no spawn, no error to send
             },
         }
