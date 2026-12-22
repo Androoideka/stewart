@@ -9,6 +9,7 @@
 use std::process::ExitCode;
 
 use agent_shell::pen;
+use agent_shell::supervisor::Supervisor;
 
 /// The interface contract for `--help`. The harness always invokes
 /// `agent-shell -c <command>`, so the agent reaches this by running
@@ -89,5 +90,14 @@ fn main() -> ExitCode {
         }
     };
 
-    pen::run(&project, command, positional)
+    let supervisor = match Supervisor::start(&project, command) {
+        Ok(s) => s,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return ExitCode::from(2);
+        }
+    };
+    let code = pen::run(&project, command, positional, &supervisor);
+    supervisor.stop();
+    code
 }

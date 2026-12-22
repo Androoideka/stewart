@@ -199,19 +199,11 @@ pub fn bwrap_argv(
 
 /// Run the command in the pen. Returns the command's exit code (plus the
 /// pen trailer on a pen-caused failure).
-pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
-    let supervisor = match Supervisor::start(project, command) {
-        Ok(s) => s,
-        Err(msg) => {
-            eprintln!("{msg}");
-            return ExitCode::from(2);
-        }
-    };
+pub fn run(project: &Path, command: &str, positional: &[String], supervisor: &Supervisor) -> ExitCode {
     let argv = match bwrap_argv(project, command, positional, &supervisor) {
         Ok(argv) => argv,
         Err(msg) => {
             eprintln!("{msg}");
-            supervisor.stop();
             return ExitCode::from(2);
         }
     };
@@ -256,7 +248,6 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
         Ok(f) => f,
         Err(e) => {
             eprintln!("agent-shell: cannot create stderr file: {e}");
-            supervisor.stop();
             return ExitCode::from(2);
         }
     };
@@ -273,7 +264,6 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!("agent-shell: cannot start bwrap: {e}");
             let _ = fs::remove_file(&err_path);
-            supervisor.stop();
             return ExitCode::from(2);
         }
     };
@@ -283,7 +273,6 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
             let _ = child.wait();
             eprintln!("agent-shell: no stderr pipe");
             let _ = fs::remove_file(&err_path);
-            supervisor.stop();
             return ExitCode::from(2);
         }
     };
@@ -306,12 +295,10 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!("agent-shell: wait failed: {e}");
             let _ = fs::remove_file(&err_path);
-            supervisor.stop();
             return ExitCode::from(2);
         }
     };
     teer.join().ok();
-    supervisor.stop();
     let stderr = fs::read_to_string(&err_path).unwrap_or_default();
     let _ = fs::remove_file(&err_path);
 
