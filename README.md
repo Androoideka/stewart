@@ -24,10 +24,12 @@ Example: `agent-shell -c "ls -la"`
 
 bwrap fence with host read-only, project read-write at its real path, no network. `/root` is masked with tmpfs.
 
-Shims work like `sudo` in ordinary bash: prefixing a segment with
-`native`, `sudo`, or `sandbox` changes where that segment runs, while
-the rest of the pipeline stays in the pen. Each shim forwards one argv
-outside the fence:
+Shims work like `sudo` in ordinary bash: a shim wraps the command
+segment that follows it, and only that segment. Prefixing a segment
+with `native`, `sudo`, or `sandbox` changes where that segment runs,
+while the rest of the pipeline stays in the pen. Pipes and
+redirections are handled by the pen bash, so they stay in the pen too.
+Each shim forwards one argv outside the fence:
 
 * **native**
 
@@ -85,7 +87,7 @@ For exit 0 it notes a permission error in a pipeline.
 
 ### Supervisor
 
-`agent-shell` stays alive for the duration of the `-c` invocation, like bash does: it spawns the pen's bash and waits for it, while its supervisor thread listens on a unix socket ro-bound into the pen at `/run/stewart.sock`. The shims (`native`, `sudo`, `sandbox`) are redirects to the single `elevate` binary, picking their tier from `argv[0]`'s basename. Inside the pen, `sudo` is therefore the shim, not `/usr/bin/sudo`.
+`agent-shell` stays alive for the duration of the `-c` invocation, like bash does: it spawns the pen's bash and waits for it, while its supervisor thread listens on a unix socket ro-bound into the pen at `/run/stewart.sock`. The shims (`native`, `sudo`, `sandbox`) are redirects to the single `elevate` binary, picking their tier from `argv[0]`'s basename.
 
 A shim sends one argv snapshot to the parent and proxies stdin/stdout/stderr; it never executes the command itself. The parent (outside the pen) files the gate request for `native`/`sudo` or `podman exec`s for `sandbox`, then spawns the command outside the pen and streams it back. After approval, the real `sudo` runs outside the pen with `sudo-askpass`. The gate never executes anything either.
 
