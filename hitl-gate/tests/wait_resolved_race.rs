@@ -11,8 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use elevation_protocol::{Client, Decision, Requested, Resolved, BUS_NAME, OBJECT_PATH};
-use futures_util::StreamExt;
+use elevation_protocol::{Client, Decision, BUS_NAME, OBJECT_PATH};
 use hitl_gate::{Gate, GateState, action_monitor, caller_monitor};
 use tokio::sync::Mutex;
 
