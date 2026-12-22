@@ -46,7 +46,7 @@ Shims work like `sudo` in ordinary bash: a shim wraps the command segment that f
 
 Shims run one argv directly (no shell). Use `native bash -c '…'`, `sudo bash -c '…'`, or `sandbox sh -c '…'` for shell features. Redirections are performed by the pen bash, so they stay in the pen.
 
-Only `native` and `sudo` accept options. `--reason <text>` sets the one-liner shown to the human (summary always includes the argv). `--` ends option parsing. Any other option is an error.
+Only `native` and `sudo` accept `--reason <text>`, which sets the one-liner shown to the human (the summary always includes the argv). `--` ends option parsing. Any other option is an error.
 
 Exit codes:
 * `0`/`N` — command exit code when approved

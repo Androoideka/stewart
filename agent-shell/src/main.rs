@@ -47,7 +47,7 @@ Shims run one argv directly (no shell). Use `native bash -c '…'`,
 `sudo bash -c '…'`, or `sandbox sh -c '…'` for shell features.
 Redirections are performed by the pen bash, so they stay in the pen.
 --reason is a one-liner shown to the human. It defaults to the argv.
--- ends option parsing. Only native/sudo accept options.
+-- ends option parsing. Only native/sudo accept --reason. Any other option is an error.
 
 Exit codes
 * 0/N — command exit code (3 denied, 4 cancelled/gate unavailable for
