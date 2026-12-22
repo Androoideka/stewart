@@ -22,7 +22,7 @@ The command runs in the pen by default, with no prefix.
 
 Example: `agent-shell -c "ls -la"`
 
-bwrap fence with host read-only, project read-write at its real path, no network. `$HOME` and `/root` are masked with tmpfs. `~/.gitconfig` is re-bound read-only so agent commits keep user identity.
+bwrap fence with host read-only, project read-write at its real path, no network. `$HOME` is read-only; `/root` is masked with tmpfs.
 
 Three shims inside the pen run one argv outside the fence:
 
@@ -61,7 +61,7 @@ The pen is a bwrap invocation:
 * unshare user, pid, ipc, uts, cgroup, net
 * `--ro-bind / /` plus per-mount binds from `/proc/self/mountinfo`
 * `--tmpfs /tmp`, `--tmpfs /run`
-* $HOME is masked with tmpfs, with ~/.gitconfig re-bound read-only if it exists
+* $HOME is read-only (part of the host ro-bind); /root is masked with tmpfs
 * `--tmpfs /root`
 * shim dir and supervisor socket ro-bound in (see below)
 * `--bind <project>` last, project rw

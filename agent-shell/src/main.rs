@@ -1,6 +1,6 @@
 //! The agent's shell: one bash surface, pen by default, with `host`,
 //! `sudo` and `sandbox` shims inside the pen that ask the parent to run
-//! one argv outside the fence (host/sudo via the gate, sandbox via
+//! one argv outside the fence (native/sudo via the gate, sandbox via
 //! podman exec). Harness contract: `agent-shell -c <command>`, cwd =
 //! the project. Abort: the harness SIGKILLs the process group; the shell
 //! is the group leader, so the pen dies with it and the supervisor
@@ -13,22 +13,28 @@ use agent_shell::pen;
 /// The interface contract for `--help`. The harness always invokes
 /// `agent-shell -c <command>`, so the agent reaches this by running
 /// `--help` as the command; a human on the host runs `agent-shell --help`.
-const HELP: &str = r#"agent-shell — one bash surface, pen by default
+const HELP: &str = r#"agent-shell — a bash surface with shims
 
-The shell is invoked as `agent-shell -c "<command>"`. The command runs in
-the bwrap pen: host read-only, the project read-write at its real path,
-no network, $HOME and /root masked (tmpfs), ~/.gitconfig re-bound
-read-only. Fresh /tmp per call.
+The harness invokes `agent-shell -c "<command>"`. The command runs
+through bash in the pen (a bwrap fence): host read-only, the project
+read-write at its real path, no network, $HOME read-only,
+/root masked (tmpfs). Fresh /tmp per call.
 
-Shims inside the pen run one argv outside the fence:
-* host [--reason <text>] [--] <command>
+Shims work like `sudo` in ordinary bash: prefixing a segment with
+native, sudo, or sandbox changes where that segment runs, while the
+rest of the pipeline stays in the pen. A shim only forwards one argv
+and its stdin/stdout/stderr to the supervisor outside the pen, which
+does the actual work.
+* native [--reason <text>] [--] <command>
   Runs on the host as the current user after human approval via hitl-gate.
-  Example: agent-shell -c "host --reason 'install deps' apt update"
+  Example: agent-shell -c "native --reason 'build on host' make"
 
 * sudo [--reason <text>] [--] <command>
   Runs on the host as root after human approval and a sudo password
   prompt. Only this one command is privileged; the rest of the chain
-  stays in the pen.
+  stays in the pen. Inside the pen, `sudo` is the shim (first on PATH),
+  not /usr/bin/sudo; after approval the supervisor runs the real sudo
+  outside the pen.
   Example: agent-shell -c "sudo --reason 'restart service' systemctl restart nginx"
 
 * sandbox <command>
@@ -36,18 +42,18 @@ Shims inside the pen run one argv outside the fence:
   No approval (no privilege), but the container must already exist.
   Example: agent-shell -c "sandbox npm run build"
 
-Shims run one argv directly (no shell). Use `host bash -c '…'`,
+Shims run one argv directly (no shell). Use `native bash -c '…'`,
 `sudo bash -c '…'`, or `sandbox sh -c '…'` for shell features.
 Redirections are performed by the pen bash, so they stay in the pen.
 --reason is a one-liner shown to the human. It defaults to the argv.
--- ends option parsing. Only host/sudo accept options.
+-- ends option parsing. Only native/sudo accept options.
 
 Exit codes
 * 0/N — command exit code (3 denied, 4 cancelled/gate unavailable for
-  host/sudo segments; 1 sandbox not provisioned, 4 podman missing)
+  native/sudo segments; 1 sandbox not provisioned, 4 podman missing)
 
 Pen failure signalling
-* Fence-caused errors append: [pen] exit N; read-only host (project rw) — writes outside the project require host or sudo
+* Fence-caused errors append: [pen] exit N; read-only host (project rw) — writes outside the project require native or sudo
 * Exit 0 can still mean an earlier command in a pipeline hit a permission error.
 
 Debug
