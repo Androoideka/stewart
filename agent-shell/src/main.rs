@@ -1,4 +1,4 @@
-//! The agent's shell: one bash surface, pen by default, with `host`,
+//! The agent's shell: a bash surface with `native`,
 //! `sudo` and `sandbox` shims inside the pen that ask the parent to run
 //! one argv outside the fence (native/sudo via the gate, sandbox via
 //! podman exec). Harness contract: `agent-shell -c <command>`, cwd =
