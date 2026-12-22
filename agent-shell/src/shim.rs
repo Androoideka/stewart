@@ -1,4 +1,4 @@
-//! The `host` / `sudo` / `sandbox` shims: inside the pen, they send one
+//! The `native` / `sudo` / `sandbox` shims: inside the pen, they send one
 //! argv snapshot to the parent over the supervisor socket and proxy
 //! stdin/stdout/stderr. They never execute the command themselves.
 //! Tier is argv[0]'s basename; bash has already split the argv.
@@ -125,7 +125,7 @@ fn code_to_exit(code: i32) -> ExitCode {
     }
 }
 
-/// Parse shim argv (after argv[0]). host/sudo accept `--reason <text>` and
+/// Parse shim argv (after argv[0]). native/sudo accept `--reason <text>` and
 /// `--`; sandbox takes argv as-is (no gate, no options).
 fn parse(tier: Tier, args: &[String]) -> Result<Request, (u8, String)> {
     let mut reason = String::new();
@@ -134,7 +134,7 @@ fn parse(tier: Tier, args: &[String]) -> Result<Request, (u8, String)> {
         Tier::Sandbox => {
             argv = args.to_vec();
         }
-        Tier::Host | Tier::Sudo => {
+        Tier::Native | Tier::Sudo => {
             let mut i = 0;
             while i < args.len() {
                 let a = &args[i];
@@ -187,8 +187,8 @@ mod tests {
     }
 
     #[test]
-    fn host_basics() {
-        let r = parse(Tier::Host, &v(&["make"])).unwrap();
+    fn native_basics() {
+        let r = parse(Tier::Native, &v(&["make"])).unwrap();
         assert_eq!(r.argv, v(&["make"]));
         assert_eq!(r.reason, "");
     }
@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn empty_rejected() {
-        assert!(parse(Tier::Host, &v(&[])).is_err());
-        assert!(parse(Tier::Host, &v(&["--reason", "x"])).is_err());
+        assert!(parse(Tier::Native, &v(&[])).is_err());
+        assert!(parse(Tier::Native, &v(&["--reason", "x"])).is_err());
     }
 }

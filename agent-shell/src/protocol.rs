@@ -14,7 +14,7 @@ pub const MAX_REQUEST: usize = 64 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tier {
-    Host,
+    Native,
     Sudo,
     Sandbox,
 }
@@ -22,14 +22,14 @@ pub enum Tier {
 impl Tier {
     pub fn label(self) -> &'static str {
         match self {
-            Tier::Host => "host",
+            Tier::Native => "native",
             Tier::Sudo => "sudo",
             Tier::Sandbox => "sandbox",
         }
     }
     pub fn from_name(s: &str) -> Option<Self> {
         match s {
-            "host" => Some(Tier::Host),
+            "native" => Some(Tier::Native),
             "sudo" => Some(Tier::Sudo),
             "sandbox" => Some(Tier::Sandbox),
             _ => None,

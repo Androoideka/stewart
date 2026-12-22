@@ -121,7 +121,7 @@ pub fn mount_binds(mountinfo: &str) -> Vec<String> {
 
 /// The $HOME binds: a fresh tmpfs mask, plus the global git config
 /// ro-bound back so pen commits carry the user's identity. Read-only in
-/// the pen — modifying it requires host or sudo.
+/// the pen — modifying it requires native or sudo.
 pub fn home_binds(home: &str) -> Vec<String> {
     let mut binds = vec!["--tmpfs".to_string(), home.to_string()];
     let gitconfig = format!("{home}/.gitconfig");
@@ -143,7 +143,7 @@ pub fn shim_binds(shim_binary: &Path, socket: &Path) -> Vec<String> {
         "--dir".to_string(),
         "/tmp/stewart-shims".to_string(),
     ];
-    for name in ["host", "sudo", "sandbox"] {
+    for name in ["native", "sudo", "sandbox"] {
         v.push("--ro-bind".into());
         v.push(shim_binary.to_string_lossy().into_owned());
         v.push(format!("/tmp/stewart-shims/{name}"));
@@ -352,7 +352,7 @@ pub fn run(project: &Path, command: &str, positional: &[String]) -> ExitCode {
             );
         } else {
             eprintln!(
-                "[pen] exit {rc}; read-only host (project rw) — writes outside the project require host or sudo"
+                "[pen] exit {rc}; read-only host (project rw) — writes outside the project require native or sudo"
             );
         }
     }
@@ -410,7 +410,7 @@ mod tests {
         let binds = shim_binds(Path::new("/usr/bin/elevate"), Path::new("/tmp/x/supervisor.sock"));
         let list: Vec<&str> = binds.iter().map(String::as_str).collect();
         assert!(list.windows(2).any(|w| w == ["--dir", "/tmp/stewart-shims"]));
-        for name in ["host", "sudo", "sandbox"] {
+        for name in ["native", "sudo", "sandbox"] {
             let target = format!("/tmp/stewart-shims/{name}");
             assert!(
                 list.windows(3).any(|w| w == ["--ro-bind", "/usr/bin/elevate", target.as_str()]),

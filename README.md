@@ -4,7 +4,7 @@ Stewart is a specialised shell designed for agent use. It can be hooked into any
 
 The workspace contains three crates:
 
-* `agent-shell` — pen, supervisor, shims (`host`, `sudo`, `sandbox`)
+* `agent-shell` — pen, supervisor, shims (`native`, `sudo`, `sandbox`)
 * `hitl-gate` — human-in-the-loop approval daemon and `hitl` CLI
 * `elevation-protocol` — shared D-Bus contract
 
@@ -26,9 +26,9 @@ bwrap fence with host read-only, project read-write at its real path, no network
 
 Three shims inside the pen run one argv outside the fence:
 
-* **host**
+* **native**
 
-  Example: `agent-shell -c "host --reason 'fix build' make"`
+  Example: `agent-shell -c "native --reason 'fix build' make"`
 
   Runs on the host as the current user after human approval via the gate.
 
@@ -44,9 +44,9 @@ Three shims inside the pen run one argv outside the fence:
 
   Runs `podman exec` in the project's provisioned podman container. The container name is `stewart-<first 12 hex of sha256(canonical project path)>`. The shim only execs into a container that's already been configured for the working project, it does not create, rebuild or garbage collect containers. No approval (no privilege).
 
-Shims run one argv directly (no shell). Use `host bash -c '…'`, `sudo bash -c '…'`, or `sandbox sh -c '…'` for shell features. Redirections are performed by the pen bash, so they stay in the pen.
+Shims run one argv directly (no shell). Use `native bash -c '…'`, `sudo bash -c '…'`, or `sandbox sh -c '…'` for shell features. Redirections are performed by the pen bash, so they stay in the pen.
 
-Only `host` and `sudo` accept options. `--reason <text>` sets the one-liner shown to the human (summary always includes the argv). `--` ends option parsing. Any other option is an error.
+Only `native` and `sudo` accept options. `--reason <text>` sets the one-liner shown to the human (summary always includes the argv). `--` ends option parsing. Any other option is an error.
 
 Exit codes:
 * `0`/`N` — command exit code when approved
@@ -75,7 +75,7 @@ Mount rules:
 
 On a fence-caused failure the shell appends a trailer to stderr:
 ```
-[pen] exit N; read-only host (project rw) — writes outside the project require host or sudo
+[pen] exit N; read-only host (project rw) — writes outside the project require native or sudo
 ```
 For exit 0 it notes a permission error in a pipeline.
 
@@ -83,7 +83,7 @@ For exit 0 it notes a permission error in a pipeline.
 
 ### Supervisor
 
-`agent-shell` stays alive as the parent while the pen runs. It listens on a unix socket ro-bound into the pen at `/run/stewart.sock`, and ro-binds the `elevate` shim binary (as `host`, `sudo`, `sandbox`) at `/stewart-shims`. A shim sends one argv snapshot to the parent and proxies stdin/stdout/stderr; the parent files the gate request (host/sudo) or execs (sandbox), then spawns the command outside the pen and streams it back. The shim never executes the command, and the gate never does either.
+`agent-shell` stays alive as the parent while the pen runs. It listens on a unix socket ro-bound into the pen at `/run/stewart.sock`, and ro-binds the `elevate` shim binary (as `native`, `sudo`, `sandbox`) at `/stewart-shims`. A shim sends one argv snapshot to the parent and proxies stdin/stdout/stderr; the parent files the gate request (native/sudo) or execs (sandbox), then spawns the command outside the pen and streams it back. The shim never executes the command, and the gate never does either.
 
 ## Sandbox
 
@@ -108,10 +108,10 @@ A request contains a summary and the full command detail. The gate:
 * records the caller's bus name and drops the request as `cancelled` when the caller disconnects
 * keeps pending in memory and a bounded history of 100
 
-`agent-shell` for host/sudo:
+`agent-shell` for native/sudo:
 * registers request with summary = argv (plus `--reason`), detail = tier, argv, cwd, reason and the original command
 * waits for `Resolved`
-* on approve runs the argv directly for host, or via `SUDO_ASKPASS=sudo-askpass sudo -A -- <argv…>` for sudo
+* on approve runs the argv directly for native, or via `SUDO_ASKPASS=sudo-askpass sudo -A -- <argv…>` for sudo
 
 Human CLI:
 

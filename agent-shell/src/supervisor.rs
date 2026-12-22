@@ -1,6 +1,6 @@
 //! The supervisor: agent-shell's second hat while the pen runs. It listens
 //! on a unix socket bind-mounted into the pen, takes one argv snapshot per
-//! connection, and either files a gate request (host/sudo) or execs into
+//! connection, and either files a gate request (native/sudo) or execs into
 //! the project container (sandbox) — then proxies stdin/stdout/stderr and
 //! returns the exit code. The gate never executes anything; the shim
 //! never does either. Display and exec use the same snapshot.
@@ -170,7 +170,7 @@ async fn handle_connection(stream: UnixStream, config: Config) {
         return;
     }
     match request.tier {
-        Tier::Host | Tier::Sudo => handle_elevated(&mut reader, writer, &config, request).await,
+        Tier::Native | Tier::Sudo => handle_elevated(&mut reader, writer, &config, request).await,
         Tier::Sandbox => handle_sandbox(&mut reader, writer, &config, request).await,
     }
 }
@@ -190,10 +190,10 @@ fn validate(r: &Request) -> Result<(), (u8, String)> {
     }
     // Not a security control — the gate is the boundary, and any process
     // in the pen can reach this socket directly. This exists so the common
-    // agent mistake `host ... sudo ...` fails fast with a correct error
+    // agent mistake `native ... sudo ...` fails fast with a correct error
     // instead of burning a human approval on a doomed sudo-without-password.
     if let Some(name) = Path::new(&r.argv[0]).file_name().and_then(|s| s.to_str())
-        && matches!(name, "host" | "sudo" | "sandbox")
+        && matches!(name, "native" | "sudo" | "sandbox")
     {
         return Err((
             2,
@@ -213,10 +213,10 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
     config: &Config,
     request: Request,
 ) {
-    // Resolve host argv[0] against the parent's PATH before the gate sees
+    // Resolve native argv[0] against the parent's PATH before the gate sees
     // it, so the displayed path is the executed path. sudo resolves via
     // its own secure_path; display argv as given.
-    let exec_argv: Vec<String> = if request.tier == Tier::Host {
+    let exec_argv: Vec<String> = if request.tier == Tier::Native {
         match resolve_executable(&request.argv[0]) {
             Some(p) => {
                 let mut v = vec![p.to_string_lossy().into_owned()];
@@ -224,7 +224,7 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
                 v
             }
             None => {
-                let _ = send_error(&mut writer, 127, &format!("host: command not found: {}", request.argv[0])).await;
+                let _ = send_error(&mut writer, 127, &format!("native: command not found: {}", request.argv[0])).await;
                 return;
             }
         }
@@ -235,7 +235,7 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
     let client = match Client::connect().await {
         Ok(c) => c,
         Err(e) => {
-            let _ = send_error(&mut writer, 4, &format!("agent-shell: {e:#} — the host/sudo shims need the gate (hitl-gate)")).await;
+            let _ = send_error(&mut writer, 4, &format!("agent-shell: {e:#} — the native/sudo shims need the gate (hitl-gate)")).await;
             return;
         }
     };
@@ -577,7 +577,7 @@ fn ensure_container(project: &Path) -> Result<(String, u32), (u8, String)> {
         return Err((
             1,
             format!(
-                "sandbox: container {name} not found — the sandbox is not provisioned.\nProvision it (approval-gated): host --reason \"...\" sandbox-provision .sandbox/Containerfile"
+                "sandbox: container {name} not found — the sandbox is not provisioned.\nProvision it (approval-gated): native --reason \"...\" sandbox-provision .sandbox/Containerfile"
             ),
         ));
     }

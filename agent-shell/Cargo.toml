@@ -1,6 +1,6 @@
 [package]
 name = "agent-shell"
-description = "The agent's shell: pen by default, host/sudo/sandbox shims inside the pen"
+description = "The agent's shell: pen by default, native/sudo/sandbox shims inside the pen"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
