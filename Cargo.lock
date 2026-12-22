@@ -9,6 +9,7 @@ dependencies = [
  "anyhow",
  "elevation-protocol",
  "futures-util",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

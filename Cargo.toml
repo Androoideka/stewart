@@ -16,6 +16,7 @@ anyhow = "1"
 sha2 = "0.10"
 futures-util = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "process", "io-util"] }
+libc = "0.2"
 
 [profile.release]
 strip = true

@@ -324,13 +324,15 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
                 }
                 c
             };
-            cmd.kill_on_drop(true)
+            cmd.process_group(0)
+                .kill_on_drop(true)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
             match cmd.spawn() {
                 Ok(child) => {
-                    proxy_streams(reader, writer, child, buffered).await;
+                    let guard = ProcessGroupGuard(child.id());
+                    proxy_streams(reader, writer, child, buffered, guard).await;
                 }
                 Err(e) => {
                     let _ = send_error(&mut writer, 4, &format!("agent-shell: failed to start the command: {e}")).await;
@@ -442,7 +444,7 @@ async fn handle_sandbox<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Sen
         .stderr(Stdio::piped());
     match cmd.spawn() {
         Ok(child) => {
-            let code = proxy_streams(reader, writer, child, std::collections::VecDeque::new()).await;
+            let code = proxy_streams(reader, writer, child, std::collections::VecDeque::new(), ProcessGroupGuard(None)).await;
             if code == 125 {
                 eprintln!("[sandbox] podman failure (rc 125) — container or podman problem, not a command failure");
             }
@@ -455,11 +457,25 @@ async fn handle_sandbox<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Sen
 
 /// Proxy one child: stdin frames -> child stdin; child stdout/stderr ->
 /// Data frames; on child exit, one Exit frame. Socket close kills the child.
+/// Kills the child's whole process group when dropped, so cancelling a
+/// proxy (socket close, runtime teardown) takes descendants with it, not
+/// just the direct child. Harmless (ESRCH) once the group is gone.
+struct ProcessGroupGuard(Option<u32>);
+
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
+        }
+    }
+}
+
 async fn proxy_streams<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Send + 'static>(
     reader: &mut R,
     writer: W,
     mut child: Child,
     initial: std::collections::VecDeque<(FrameKind, Vec<u8>)>,
+    _guard: ProcessGroupGuard,
 ) -> i32 {
     use tokio::io::AsyncReadExt;
     use std::os::unix::process::ExitStatusExt;
@@ -537,8 +553,11 @@ async fn proxy_streams<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Send
                     }
                     Ok(_) => {}
                     Err(_) => {
-                        // Shim went away: kill the child, drain, report nothing.
+                        // Shim went away: kill the whole process group
+                        // (descendants may hold the stdio pipes open),
+                        // drain, report nothing.
                         drop(wait_fut);
+                        drop(_guard);
                         let _ = child.kill().await;
                         let _ = child.wait().await;
                         let _ = stdout_task.await;
