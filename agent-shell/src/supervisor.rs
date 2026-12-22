@@ -575,10 +575,17 @@ async fn proxy_streams<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Send
             }
             res = &mut wait_fut => {
                 let code = match res { Ok(status) => status.code().unwrap_or(128 + status.signal().unwrap_or(1)), Err(_) => 1 };
+                // Normal completion: the shim's lifetime follows the
+                // directly executed command, not descendants that
+                // inherited the pipes. Disarm (descendants survive),
+                // stop forwarding, then report exit — no output
+                // frames after Exit, at the cost of possible tail
+                // output still buffered in the pipes.
+                guard.disarm();
+                stdout_task.abort();
+                stderr_task.abort();
                 let _ = stdout_task.await;
                 let _ = stderr_task.await;
-                // Normal completion: leave descendants alone.
-                guard.disarm();
                 let mut w = writer_arc.lock().await;
                 let _ = write_frame(&mut *w, FrameKind::Exit, &protocol::exit_payload(code)).await;
                 return code;
