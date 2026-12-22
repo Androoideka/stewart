@@ -18,13 +18,16 @@ agent-shell -c "<command>"
 
 ### Pen and shims
 
-The command runs in the pen by default, with no prefix.
+The command runs through bash in the pen:
 
 Example: `agent-shell -c "ls -la"`
 
-bwrap fence with host read-only, project read-write at its real path, no network. `$HOME` is read-only; `/root` is masked with tmpfs.
+bwrap fence with host read-only, project read-write at its real path, no network. `/root` is masked with tmpfs.
 
-Three shims inside the pen run one argv outside the fence:
+Shims work like `sudo` in ordinary bash: prefixing a segment with
+`native`, `sudo`, or `sandbox` changes where that segment runs, while
+the rest of the pipeline stays in the pen. Each shim forwards one argv
+outside the fence:
 
 * **native**
 
@@ -61,7 +64,6 @@ The pen is a bwrap invocation:
 * unshare user, pid, ipc, uts, cgroup, net
 * `--ro-bind / /` plus per-mount binds from `/proc/self/mountinfo`
 * `--tmpfs /tmp`, `--tmpfs /run`
-* $HOME is read-only (part of the host ro-bind); /root is masked with tmpfs
 * `--tmpfs /root`
 * shim dir and supervisor socket ro-bound in (see below)
 * `--bind <project>` last, project rw
