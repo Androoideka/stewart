@@ -54,7 +54,7 @@ Only `native` and `sudo` accept options. `--reason <text>` sets the one-liner sh
 Exit codes:
 * `0`/`N` — command exit code when approved
 * `3` — denied by human
-* `4` — cancelled or gate unavailable
+* `4` — cancelled or gate unavailable (native/sudo), or podman missing (sandbox)
 * `1` — sandbox container not provisioned
 
 ## Pen
@@ -93,7 +93,7 @@ The sandbox shim is exec-only.
 
 * Checks `podman container exists stewart-<hash>`
 * Starts the container if stopped
-* Runs `podman exec --user $(id -u) -w <project> <container> <argv…>`
+* Runs `podman exec --user $(id -u) -w <cwd> <container> <argv…>` (the shim's cwd when inside the project, else the project root)
 
 If the container is missing the shim prints a message and exits 1. Provisioning, image build and network policy are handled outside this crate.
 
