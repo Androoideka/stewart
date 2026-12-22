@@ -121,17 +121,28 @@ async fn accept_loop(
     config: Config,
     shutdown: Arc<AtomicBool>,
 ) {
+    let mut handles = Vec::new();
     loop {
         if shutdown.load(Ordering::Relaxed) {
             break;
         }
         match tokio::time::timeout(Duration::from_millis(100), listener.accept()).await {
             Ok(Ok((stream, _))) => {
-                tokio::spawn(handle_connection(stream, config.clone()));
+                handles.push(tokio::spawn(handle_connection(stream, config.clone())));
             }
             Ok(Err(_)) => break,
             Err(_) => {}
         }
+    }
+    // Shutdown: abort in-flight handlers so a stopped supervisor leaves no
+    // orphaned children or pending gate waits. Child kill_on_drop kills
+    // spawned commands when their proxy future is dropped; dropping the
+    // gate Client closes its D-Bus connection, cancelling pending requests.
+    for h in &handles {
+        h.abort();
+    }
+    for h in handles {
+        let _ = h.await;
     }
     let _ = fs::remove_file(socket_path);
 }
@@ -226,7 +237,7 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
             return;
         }
     };
-    let summary = elevated_summary(&request, &exec_argv);
+    let summary = elevated_summary(&request, &exec_argv, &config.project);
     let detail = elevated_detail(&request, &exec_argv, &config.original);
     let id = match client.request(&summary, &detail).await {
         Ok(id) => id,
@@ -265,7 +276,13 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
                     }
                     buffered.push_back(frame);
                 }
-                Err(_) => return, // shim gone: no spawn, no error to send
+                Err(_) => {
+                // Shim gone: cancel the gate wait and close the D-Bus
+                // connection so the gate drops the pending request.
+                drop(wait_fut);
+                drop(client);
+                return;
+            }
             },
         }
     };
@@ -307,7 +324,10 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
                 }
                 c
             };
-            cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            cmd.kill_on_drop(true)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
             match cmd.spawn() {
                 Ok(child) => {
                     proxy_streams(reader, writer, child, buffered).await;
@@ -320,9 +340,14 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
     }
 }
 
-fn elevated_summary(request: &Request, exec_argv: &[String]) -> String {
+fn elevated_summary(request: &Request, exec_argv: &[String], project: &Path) -> String {
     let argv_json = serde_json::to_string(exec_argv).unwrap_or_default();
     let mut s = format!("{}: {}", request.tier.label(), argv_json);
+    // Surface a non-default cwd: the notification shows only the summary,
+    // so the human should see when the agent cd'd elsewhere.
+    if Path::new(&request.cwd) != project {
+        s.push_str(&format!(" (cwd: {})", request.cwd));
+    }
     if !request.reason.is_empty() {
         s.push_str(&format!(" — {}", request.reason));
     }
@@ -396,14 +421,22 @@ async fn handle_sandbox<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Sen
             return;
         }
     };
+    // Preserve the shim's cwd when it is inside the project (e.g.
+    // `cd sub && sandbox ...`); fall back to the project root otherwise.
+    let workdir = if Path::new(&request.cwd).starts_with(&config.project) {
+        request.cwd.clone()
+    } else {
+        config.project.to_string_lossy().into_owned()
+    };
     let mut cmd = tokio::process::Command::new("podman");
     cmd.arg("exec")
         .arg("--user")
         .arg(uid.to_string())
         .arg("-w")
-        .arg(&config.project)
+        .arg(&workdir)
         .arg(&name)
         .args(&request.argv)
+        .kill_on_drop(true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
