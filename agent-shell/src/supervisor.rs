@@ -457,10 +457,17 @@ async fn handle_sandbox<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Sen
 
 /// Proxy one child: stdin frames -> child stdin; child stdout/stderr ->
 /// Data frames; on child exit, one Exit frame. Socket close kills the child.
-/// Kills the child's whole process group when dropped, so cancelling a
-/// proxy (socket close, runtime teardown) takes descendants with it, not
-/// just the direct child. Harmless (ESRCH) once the group is gone.
+/// Kills the child's whole process group when dropped while armed, so
+/// cancelling a proxy (socket close, runtime teardown) takes descendants
+/// with it, not just the direct child. Disarm on normal completion: an
+/// approved command may intentionally launch background descendants.
 struct ProcessGroupGuard(Option<u32>);
+
+impl ProcessGroupGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
 
 impl Drop for ProcessGroupGuard {
     fn drop(&mut self) {
@@ -475,7 +482,7 @@ async fn proxy_streams<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Send
     writer: W,
     mut child: Child,
     initial: std::collections::VecDeque<(FrameKind, Vec<u8>)>,
-    _guard: ProcessGroupGuard,
+    mut guard: ProcessGroupGuard,
 ) -> i32 {
     use tokio::io::AsyncReadExt;
     use std::os::unix::process::ExitStatusExt;
@@ -557,7 +564,7 @@ async fn proxy_streams<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Send
                         // (descendants may hold the stdio pipes open),
                         // drain, report nothing.
                         drop(wait_fut);
-                        drop(_guard);
+                        drop(guard);
                         let _ = child.kill().await;
                         let _ = child.wait().await;
                         let _ = stdout_task.await;
@@ -570,6 +577,8 @@ async fn proxy_streams<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Send
                 let code = match res { Ok(status) => status.code().unwrap_or(128 + status.signal().unwrap_or(1)), Err(_) => 1 };
                 let _ = stdout_task.await;
                 let _ = stderr_task.await;
+                // Normal completion: leave descendants alone.
+                guard.disarm();
                 let mut w = writer_arc.lock().await;
                 let _ = write_frame(&mut *w, FrameKind::Exit, &protocol::exit_payload(code)).await;
                 return code;
