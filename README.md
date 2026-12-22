@@ -85,7 +85,7 @@ For exit 0 it notes a permission error in a pipeline.
 
 ### Supervisor
 
-`agent-shell` stays alive as the parent while the pen runs, listening on a unix socket ro-bound into the pen at `/run/stewart.sock`. The pen's `PATH` puts `/tmp/stewart-shims` first, and that directory is the single `elevate` binary ro-bound under three names — `native`, `sudo`, `sandbox` — the shim picking its tier from `argv[0]`'s basename. Inside the pen, `sudo` is therefore the shim, not `/usr/bin/sudo`.
+`agent-shell` stays alive for the duration of the `-c` invocation, like bash does: it spawns the pen's bash and waits for it, while its supervisor thread listens on a unix socket ro-bound into the pen at `/run/stewart.sock`. The shims (`native`, `sudo`, `sandbox`) are redirects to the single `elevate` binary, picking their tier from `argv[0]`'s basename. Inside the pen, `sudo` is therefore the shim, not `/usr/bin/sudo`.
 
 A shim sends one argv snapshot to the parent and proxies stdin/stdout/stderr; it never executes the command itself. The parent (outside the pen) files the gate request for `native`/`sudo` or `podman exec`s for `sandbox`, then spawns the command outside the pen and streams it back. After approval, the real `sudo` runs outside the pen with `sudo-askpass`. The gate never executes anything either.
 
