@@ -24,12 +24,7 @@ Example: `agent-shell -c "ls -la"`
 
 bwrap fence with host read-only, project read-write at its real path, no network. `/root` is masked with tmpfs.
 
-Shims work like `sudo` in ordinary bash: a shim wraps the command
-segment that follows it, and only that segment. Prefixing a segment
-with `native`, `sudo`, or `sandbox` changes where that segment runs,
-while the rest of the pipeline stays in the pen. Pipes and
-redirections are handled by the pen bash, so they stay in the pen too.
-Each shim forwards one argv outside the fence:
+Shims work like `sudo` in ordinary bash: a shim wraps the command segment that follows it, and only that segment. Prefixing a segment with `native`, `sudo`, or `sandbox` changes where that segment runs, while the rest of the pipeline stays in the pen. Pipes and redirections are handled by the pen bash, so they stay in the pen too. Each shim forwards one argv outside the fence:
 
 * **native**
 
