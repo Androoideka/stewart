@@ -345,7 +345,7 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
                 c.args(&exec_argv[1..])
                     .current_dir(&request.cwd)
                     .env_clear();
-                for k in ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"] {
+                for k in ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK"] {
                     if let Ok(v) = std::env::var(k) {
                         c.env(k, v);
                     }
