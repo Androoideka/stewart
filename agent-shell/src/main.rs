@@ -18,7 +18,7 @@ const HELP: &str = r#"agent-shell — a bash surface with shims
 
 The harness invokes `agent-shell -c "<command>"`. The command runs
 through bash in the pen (a bwrap fence): host read-only, the project
-read-write at its real path, no network, /root masked (tmpfs).
+read-write at its real path, no network, fresh /tmp and /run.
 Fresh /tmp per call.
 
 Shims work like `sudo` in ordinary bash: prefixing a segment with

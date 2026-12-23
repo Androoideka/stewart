@@ -22,7 +22,7 @@ The command runs through bash in the pen:
 
 Example: `agent-shell -c "ls -la"`
 
-bwrap fence with host read-only, project read-write at its real path, no network. `/root` is masked with tmpfs.
+bwrap fence with host read-only, project read-write at its real path, no network, fresh `/tmp` and `/run`.
 
 Shims work like `sudo` in ordinary bash: a shim wraps the command segment that follows it, and only that segment. Prefixing a segment with `native`, `sudo`, or `sandbox` changes where that segment runs, while the rest of the pipeline stays in the pen. Pipes and redirections are handled by the pen bash, so they stay in the pen too. Each shim forwards one argv outside the fence:
 
@@ -59,18 +59,19 @@ Exit codes:
 The pen is a bwrap invocation:
 
 * unshare user, pid, ipc, uts, cgroup, net
-* `--ro-bind / /` plus per-mount binds from `/proc/self/mountinfo`
-* `--tmpfs /tmp`, `--tmpfs /run`
-* `--tmpfs /root`
+* `--ro-bind / /` — recursive, so every submount comes in read-only
+* `--dev /dev`, `--tmpfs /tmp`, `--tmpfs /run` (on the resolved
+  target when the destination is a symlink — bwrap cannot mount
+  on a symlink destination)
+* No `/root` mask: host permissions govern visibility of `/root`
+  (0700 by default); a mask there failed the whole pen on symlink
+  layouts such as `/root -> var/roothome` on Bazzite
+* `fuse.*` mounts from `/proc/self/mountinfo` → `--tmpfs`, outside
+  /dev, /tmp and /run: read-only alone still lets the host daemon
+  serve reads, bypassing the no-network rule
 * shim dir and supervisor socket ro-bound in (see below)
 * `--bind <project>` last, project rw
 * `--die-with-parent --new-session`
-
-Mount rules:
-* non-directory mounts → `--remount-ro`
-* `/dev/*`, `/tmp/*`, `/run/*` → `--tmpfs`
-* `fuse.*` mounts → `--tmpfs`
-* everything else → `--ro-bind`
 
 On a fence-caused failure the shell appends a trailer to stderr:
 ```

@@ -1,5 +1,5 @@
 //! The pen: the default tier. A bwrap fence — host ro, project rw at its
-//! real path, no network, $HOME read-only, /root masked.
+//! real path, no network, $HOME read-only.
 //! Debug: STEWART_DEBUG_LOG=<file> appends the exact bwrap argv.
 
 use std::fs;
@@ -53,11 +53,33 @@ pub fn decode_mountpoint(s: &str) -> String {
     out
 }
 
-/// The per-mount-point bwrap flags (ro-binds + tmpfs masks), in the
-/// tested order. File mount points (e.g. /run/.containerenv in podman)
-/// cannot take a directory bind or tmpfs mask — they get --remount-ro.
-pub fn mount_binds(mountinfo: &str) -> Vec<String> {
-    let mut binds: Vec<String> = Vec::new();
+/// bwrap refuses to mount on a symlink destination ("Can't mount on
+/// symlink destination"), so a tmpfs mask goes on the resolved target
+/// instead, where the symlink still resolves to the fresh tmpfs.
+/// Falls back to the path as given when it is not a symlink or
+/// cannot be resolved.
+fn resolved_mount_dest(path: &str) -> String {
+    let is_symlink = fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    if is_symlink {
+        if let Ok(resolved) = fs::canonicalize(path) {
+            return resolved.to_string_lossy().into_owned();
+        }
+    }
+    path.to_string()
+}
+
+/// Mask network-backed FUSE mounts (rclone, sshfs). `--ro-bind / /`
+/// makes them read-only, but the host daemon still serves reads, so
+/// they bypass the pen's no-network rule — a fresh tmpfs hides them.
+/// Everything else from mountinfo needs no per-mount flag: the
+/// recursive `--ro-bind / /` already brings every submount in
+/// read-only, and `--dev`, `--tmpfs /tmp` and `--tmpfs /run` replace
+/// those whole trees, so FUSE mounts under /dev, /tmp or /run are
+/// covered too.
+pub fn fuse_masks(mountinfo: &str) -> Vec<String> {
+    let mut masks: Vec<String> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for line in mountinfo.lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
@@ -73,49 +95,28 @@ pub fn mount_binds(mountinfo: &str) -> Vec<String> {
             .and_then(|i| fields.get(i + 1))
             .copied()
             .unwrap_or("");
-        if seen.contains(&mp) {
-            continue;
-        }
-        seen.push(mp.clone());
-
-        if mp == "/"
-            || mp == "/dev"
-            || mp == "/dev/pts"
-            || mp == "/dev/shm"
-            || mp == "/tmp"
-            || mp == "/run"
+        if !fstype.starts_with("fuse.")
+            || mp == "/"
+            || mp.starts_with("/dev/")
+            || mp.starts_with("/tmp/")
+            || mp.starts_with("/run/")
+            || seen.contains(&mp)
         {
             continue;
         }
-        // File/device mount points (e.g. /dev/null): remount-ro instead of
-        // bind/mask.
+        // A file mount point cannot take a tmpfs mask; --ro-bind / /
+        // already covers it read-only.
         let is_dir = fs::symlink_metadata(&mp)
             .map(|m| m.is_dir())
             .unwrap_or(true);
         if !is_dir {
-            binds.push("--remount-ro".into());
-            binds.push(mp);
             continue;
         }
-        if mp.starts_with("/dev/") || mp.starts_with("/tmp/") || mp.starts_with("/run/") {
-            // Fresh tmpfs mask (the /dev/* masks are redundant once --dev
-            // replaces /dev).
-            binds.push("--tmpfs".into());
-            binds.push(mp);
-            continue;
-        }
-        if fstype.starts_with("fuse.") {
-            // Network-backed FUSE (rclone, sshfs): reads fetch from the
-            // cloud — mask it.
-            binds.push("--tmpfs".into());
-            binds.push(mp);
-            continue;
-        }
-        binds.push("--ro-bind".into());
-        binds.push(mp.clone());
-        binds.push(mp);
+        seen.push(mp.clone());
+        masks.push("--tmpfs".into());
+        masks.push(resolved_mount_dest(&mp));
     }
-    binds
+    masks
 }
 
 /// Build the full bwrap argv for `command` (project directory `project`).
@@ -160,7 +161,9 @@ pub fn bwrap_argv(
         "/".into(),
         "/".into(),
     ];
-    argv.extend(mount_binds(&mountinfo));
+    // Recursive --ro-bind / / above brings every submount in
+    // read-only; only network-backed FUSE mounts need masking.
+    argv.extend(fuse_masks(&mountinfo));
 
     // bwrap >= 0.13 takes `--dev DEST`; older bwrap takes the bare flag.
     let help = Command::new("bwrap").arg("--help").output();
@@ -176,12 +179,13 @@ pub fn bwrap_argv(
     }
 
     argv.push("--tmpfs".into());
-    argv.push("/tmp".into());
+    argv.push(resolved_mount_dest("/tmp"));
     argv.push("--tmpfs".into());
-    argv.push("/run".into());
+    argv.push(resolved_mount_dest("/run"));
     argv.extend(shim_binds(supervisor.shim_binary(), supervisor.socket_host_path()));
-    argv.push("--tmpfs".into());
-    argv.push("/root".into());
+    // No /root mask: host permissions are the visibility boundary
+    // (0700 by default). Masking it turned a permission check into a
+    // pen-wide failure on symlink layouts such as /root -> var/roothome.
     // Lands last: the project rw at its real path.
     let project = project.to_string_lossy().into_owned();
     argv.push("--bind".into());
@@ -420,32 +424,32 @@ mod tests {
 ";
 
     #[test]
-    fn mount_rules() {
-        let binds = mount_binds(MOUNTINFO);
-        let list: Vec<&str> = binds.iter().map(String::as_str).collect();
-        // dedupe: /home appears twice in mountinfo, bound once
+    fn fuse_masks_only_network_fuse_outside_wiped_trees() {
+        // Only /mnt/rclone (fuse.rclone) needs a mask: the portal under
+        // /run is wiped by --tmpfs /run, and every other mount is
+        // already read-only via the recursive --ro-bind / /.
         assert_eq!(
-            list.windows(2)
-                .filter(|w| w == &["--ro-bind", "/home"])
-                .count(),
-            1
+            fuse_masks(MOUNTINFO),
+            vec!["--tmpfs".to_string(), "/mnt/rclone".to_string()]
         );
-        // root and /dev are not ro-bound (handled by --ro-bind / and --dev)
-        assert!(!list.contains(&"/dev"));
-        // /dev/*, /tmp/*, /run/* are masked
-        assert!(list.windows(2).any(|w| w == ["--tmpfs", "/dev/mqueue"]));
-        assert!(list.windows(2).any(|w| w == ["--tmpfs", "/tmp/sub"]));
-        assert!(list.windows(2).any(|w| w == ["--tmpfs", "/run/user/1000"]));
-        // fuse mounts are masked (including the portal under /run)
-        assert!(list.windows(2).any(|w| w == ["--tmpfs", "/mnt/rclone"]));
-        // escaped mount points are decoded and ro-bound
-        assert!(
-            list.windows(2)
-                .any(|w| w == ["--ro-bind", "/data/disk one"])
+    }
+
+    #[test]
+    fn resolved_mount_dest_follows_symlink() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("stewart-pen-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("real")).unwrap();
+        symlink(base.join("real"), base.join("link")).unwrap();
+        assert_eq!(
+            resolved_mount_dest(base.join("link").to_str().unwrap()),
+            base.join("real").to_string_lossy()
         );
-        // everything else is ro-bound
-        assert!(list.windows(2).any(|w| w == ["--ro-bind", "/proc"]));
-        assert!(list.windows(2).any(|w| w == ["--ro-bind", "/sys"]));
+        assert_eq!(
+            resolved_mount_dest(base.join("real").to_str().unwrap()),
+            base.join("real").to_string_lossy()
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 
 }
