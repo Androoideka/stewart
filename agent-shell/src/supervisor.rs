@@ -321,16 +321,11 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
             }
             let mut cmd = if request.tier == Tier::Sudo {
                 // The session's polkit agent prompts for the admin
-                // password; Stewart never handles the credential. Only
-                // the session-bus vars are needed for pkexec to reach
-                // polkitd — pkexec sanitizes the target command's env.
+                // password; Stewart never handles the credential.
+                // Inherit the supervisor's env (session bus included)
+                // so pkexec can reach polkitd; pkexec sanitizes the
+                // target command's env itself.
                 let mut c = tokio::process::Command::new(pkexec_path.as_deref().unwrap());
-                c.env_clear();
-                for k in ["PATH", "LANG", "LC_ALL", "TERM", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
-                    if let Ok(v) = std::env::var(k) {
-                        c.env(k, v);
-                    }
-                }
                 // pkexec has no `--` separator: the first
                 // non-option argument is the program.
                 c.arg("--keep-cwd")
@@ -341,15 +336,10 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
                     .current_dir(&request.cwd);
                 c
             } else {
+                // Inherit the supervisor's env, as before the shim
+                // switch: the gate is the control, not the env.
                 let mut c = tokio::process::Command::new(&exec_argv[0]);
-                c.args(&exec_argv[1..])
-                    .current_dir(&request.cwd)
-                    .env_clear();
-                for k in ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK"] {
-                    if let Ok(v) = std::env::var(k) {
-                        c.env(k, v);
-                    }
-                }
+                c.args(&exec_argv[1..]).current_dir(&request.cwd);
                 c
             };
             cmd.process_group(0)
