@@ -31,11 +31,11 @@ does the actual work.
   Example: agent-shell -c "native --reason 'build on host' make"
 
 * sudo [--reason <text>] [--] <command>
-  Runs on the host as root after human approval and a sudo password
-  prompt. Only this one command is privileged; the rest of the chain
-  stays in the pen. Inside the pen, `sudo` is the shim (first on PATH),
-  not /usr/bin/sudo; after approval the supervisor runs the real sudo
-  outside the pen.
+  Runs on the host as root after human approval and a polkit
+  authentication prompt. Only this one command is privileged; the rest
+  of the chain stays in the pen. Inside the pen, `sudo` is the shim
+  (first on PATH), not /usr/bin/sudo; after approval the supervisor
+  runs `pkexec` outside the pen.
   Example: agent-shell -c "sudo --reason 'restart service' systemctl restart nginx"
 
 * sandbox <command>

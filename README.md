@@ -36,7 +36,7 @@ Shims work like `sudo` in ordinary bash: a shim wraps the command segment that f
 
   Example: `agent-shell -c "sudo --reason 'restart service' systemctl restart nginx"`
 
-  Runs on the host as root after human approval via the gate and a sudo password prompt. Only the shim's argv is privileged; the rest of the chain stays in the pen.
+  Runs on the host as root after human approval via the gate and a polkit authentication prompt (`pkexec`). Only the shim's argv is privileged; the rest of the chain stays in the pen.
 
 * **sandbox**
 
@@ -84,7 +84,7 @@ For exit 0 it notes a permission error in a pipeline.
 
 `agent-shell` stays alive for the duration of the `-c` invocation, like bash does: it spawns the pen's bash and waits for it, while its supervisor thread listens on a unix socket ro-bound into the pen at `/run/stewart.sock`. The shims (`native`, `sudo`, `sandbox`) are redirects to the single `elevate` binary, picking their tier from `argv[0]`'s basename.
 
-A shim sends one argv snapshot to the parent and proxies stdin/stdout/stderr; it never executes the command itself. The parent (outside the pen) files the gate request for `native`/`sudo` or `podman exec`s for `sandbox`, then spawns the command outside the pen and streams it back. After approval, the real `sudo` runs outside the pen with `sudo-askpass`. The gate never executes anything either.
+A shim sends one argv snapshot to the parent and proxies stdin/stdout/stderr; it never executes the command itself. The parent (outside the pen) files the gate request for `native`/`sudo` or `podman exec`s for `sandbox`, then spawns the command outside the pen and streams it back. After approval, `pkexec` runs outside the pen and the session's polkit agent prompts for the admin password. The gate never executes anything either, and Stewart never handles the credential.
 
 ## Sandbox
 
@@ -112,7 +112,7 @@ A request contains a summary and the full command detail. The gate:
 `agent-shell` for native/sudo:
 * registers request with summary = argv (plus `--reason`), detail = tier, argv, cwd, reason and the original command
 * waits for `Resolved`
-* on approve runs the argv directly for native, or via `SUDO_ASKPASS=sudo-askpass sudo -A -- <argv…>` for sudo
+* on approve runs the argv directly for native, or via `pkexec --keep-cwd --user root -- <argv…>` for sudo
 
 Human CLI:
 
@@ -127,6 +127,7 @@ Resolution can come from notification buttons or the CLI.
 
 ## Security notes
 
+* The `sudo` tier uses polkit, not sudoers: any approved argv runs as root after admin authentication. Gate approval is the per-command restriction.
 * The agent has no autonomous network access. Pen and sandbox have no session bus.
 * The gate is consent only. The caller is responsible for binding the described action to the executed command. As the canonical implementation of a caller, agent-shell uses the same argv snapshot for the gate detail and for the spawn, and never re-parses it.
 * bwrap does not protect against world-writable files outside the project.

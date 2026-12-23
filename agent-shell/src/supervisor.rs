@@ -212,8 +212,25 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
     request: Request,
 ) {
     // Resolve native argv[0] against the parent's PATH before the gate sees
-    // it, so the displayed path is the executed path. sudo resolves via
-    // its own secure_path; display argv as given.
+    // it, so the displayed path is the executed path. For sudo, resolve
+    // pkexec before filing the gate request so a missing polkit does not
+    // burn a human approval.
+    let pkexec_path: Option<PathBuf> = if request.tier == Tier::Sudo {
+        match resolve_executable("pkexec") {
+            Some(p) => Some(p),
+            None => {
+                let _ = send_error(
+                    &mut writer,
+                    4,
+                    "sudo: pkexec not found — the sudo shim needs polkit",
+                )
+                .await;
+                return;
+            }
+        }
+    } else {
+        None
+    };
     let exec_argv: Vec<String> = if request.tier == Tier::Native {
         match resolve_executable(&request.argv[0]) {
             Some(p) => {
@@ -303,11 +320,22 @@ async fn handle_elevated<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Se
                 eprintln!("agent-shell: approved — note: {}", decision.reason);
             }
             let mut cmd = if request.tier == Tier::Sudo {
-                let mut c = tokio::process::Command::new("sudo");
-                c.env_clear()
-                    .env("SUDO_ASKPASS", find_askpass())
-                    .arg("-A")
-                    .arg("--")
+                // The session's polkit agent prompts for the admin
+                // password; Stewart never handles the credential. Only
+                // the session-bus vars are needed for pkexec to reach
+                // polkitd — pkexec sanitizes the target command's env.
+                let mut c = tokio::process::Command::new(pkexec_path.as_deref().unwrap());
+                c.env_clear();
+                for k in ["PATH", "LANG", "LC_ALL", "TERM", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
+                    if let Ok(v) = std::env::var(k) {
+                        c.env(k, v);
+                    }
+                }
+                // pkexec has no `--` separator: the first
+                // non-option argument is the program.
+                c.arg("--keep-cwd")
+                    .arg("--user")
+                    .arg("root")
                     .arg(&exec_argv[0])
                     .args(&exec_argv[1..])
                     .current_dir(&request.cwd);
@@ -392,13 +420,6 @@ fn resolve_executable(name: &str) -> Option<PathBuf> {
         let p = d.join(name);
         executable(&p).then_some(p)
     })
-}
-
-fn find_askpass() -> String {
-    match locate::sibling("sudo-askpass") {
-        Some(p) => p.to_string_lossy().to_string(),
-        None => "sudo-askpass".to_string(),
-    }
 }
 
 async fn handle_sandbox<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin + Send + 'static>(

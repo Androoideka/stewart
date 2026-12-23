@@ -47,7 +47,6 @@ jobs:
         with:
           files: |
             target/release/agent-shell
-            target/release/sudo-askpass
             target/release/hitl-gate
             target/release/hitl
             target/release/elevate

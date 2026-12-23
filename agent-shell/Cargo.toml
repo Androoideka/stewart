@@ -6,10 +6,6 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "sudo-askpass"
-path = "src/bin/sudo-askpass.rs"
-
-[[bin]]
 name = "elevate"
 path = "src/bin/elevate.rs"
 
