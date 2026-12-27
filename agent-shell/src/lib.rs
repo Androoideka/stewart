@@ -1,3 +1,4 @@
+pub mod config;
 pub mod locate;
 pub mod pen;
 pub mod protocol;

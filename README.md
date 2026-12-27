@@ -79,7 +79,46 @@ On a fence-caused failure the shell appends a trailer to stderr:
 ```
 For exit 0 it notes a permission error in a pipeline.
 
-`STEWART_DEBUG_LOG=<file>` logs the bwrap argv. bwrap args are not configurable yet.
+`STEWART_DEBUG_LOG=<file>` logs the bwrap argv.
+
+### Configuration
+
+The pen is configured by TOML, merged in order: embedded defaults, then
+`$XDG_CONFIG_HOME/stewart/config.toml` (fallback `~/.config`), then
+`$XDG_CONFIG_HOME/stewart/projects/<sha256 of the canonical project
+path>.toml`. Missing files are fine; a present but invalid file exits 2
+and the pen does not start. Config files live outside the project, so
+the agent cannot rewrite pen policy between runs.
+
+```toml
+root_bind = true
+dev = true
+fuse_masks = true        # expand fuse.* mounts from live mountinfo
+tmpfs = ["/tmp", "/run"]
+
+[unshare]
+user = true
+pid = true
+ipc = true
+uts = true
+cgroup = true
+net = true               # false shares the host network
+
+[[bind]]
+source = "~/.cache"
+dest = "~/.cache"
+mode = "rw"              # ro, rw, ro-try, rw-try
+
+[env]
+unset = ["EXAMPLE"]
+
+[env.set]
+EXAMPLE = "1"
+```
+
+Scalars override, binds/tmpfs merge by dest, env merges by key.
+`hostname` requires `unshare.uts = true`. Shim, socket and project
+binds plus `--die-with-parent` are runtime injection, not configurable.
 
 ### Supervisor
 

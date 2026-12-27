@@ -57,6 +57,20 @@ Pen failure signalling
 * Fence-caused errors append: [pen] exit N; read-only host (project rw) — writes outside the project require native or sudo
 * Exit 0 can still mean an earlier command in a pipeline hit a permission error.
 
+Configuration
+* The pen is configured by TOML, merged in order: embedded defaults,
+  then $XDG_CONFIG_HOME/stewart/config.toml (fallback ~/.config),
+  then $XDG_CONFIG_HOME/stewart/projects/<sha256 of the canonical
+  project path>.toml. Missing files are fine; a present but invalid
+  file exits 2 and the pen does not start. Config files live outside
+  the project, so the agent cannot rewrite pen policy between runs.
+* Fields: [unshare] user/pid/ipc/uts/cgroup/net, root_bind, dev,
+  fuse_masks (expand fuse.* mounts from live mountinfo), hostname,
+  tmpfs = [...], [[bind]] source/dest/mode (ro, rw, ro-try, rw-try),
+  [env] unset = [...] and [env.set]. Scalars override, binds/tmpfs
+  merge by dest, env merges by key. Shim, socket and project binds
+  plus --die-with-parent are runtime injection, not configurable.
+
 Debug
 * STEWART_DEBUG_LOG=<file> logs the bwrap and podman argv.
 "#;
@@ -90,6 +104,14 @@ fn main() -> ExitCode {
         }
     };
 
+    let config = match agent_shell::config::load(&project) {
+        Ok(c) => c,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return ExitCode::from(2);
+        }
+    };
+
     let supervisor = match Supervisor::start(&project, command) {
         Ok(s) => s,
         Err(msg) => {
@@ -97,7 +119,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let code = pen::run(&project, command, positional, &supervisor);
+    let code = pen::run(&project, command, positional, &supervisor, &config);
     supervisor.stop();
     code
 }

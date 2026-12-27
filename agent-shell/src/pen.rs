@@ -145,44 +145,105 @@ pub fn bwrap_argv(
     command: &str,
     positional: &[String],
     supervisor: &Supervisor,
+    config: &crate::config::ResolvedConfig,
 ) -> Result<Vec<String>, String> {
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo")
-        .map_err(|e| format!("agent-shell: cannot read /proc/self/mountinfo: {e}"))?;
-
-    let mut argv: Vec<String> = vec![
-        "bwrap".into(),
-        "--unshare-user".into(),
-        "--unshare-pid".into(),
-        "--unshare-ipc".into(),
-        "--unshare-uts".into(),
-        "--unshare-cgroup".into(),
-        "--unshare-net".into(),
-        "--ro-bind".into(),
-        "/".into(),
-        "/".into(),
-    ];
-    // Recursive --ro-bind / / above brings every submount in
-    // read-only; only network-backed FUSE mounts need masking.
-    argv.extend(fuse_masks(&mountinfo));
-
-    // bwrap >= 0.13 takes `--dev DEST`; older bwrap takes the bare flag.
-    let help = Command::new("bwrap").arg("--help").output();
-    let help = match help {
-        Ok(h) if h.status.success() => String::from_utf8_lossy(&h.stdout).into_owned(),
-        _ => String::new(),
-    };
-    if help.contains("--dev DEST") {
-        argv.push("--dev".into());
-        argv.push("/dev".into());
+    let mountinfo = if config.fuse_masks {
+        fs::read_to_string("/proc/self/mountinfo")
+            .map_err(|e| format!("agent-shell: cannot read /proc/self/mountinfo: {e}"))?
     } else {
-        argv.push("--dev".into());
-    }
+        String::new()
+    };
+    // bwrap >= 0.13 takes `--dev DEST`; older bwrap takes the bare flag.
+    let dev_takes_dest = if config.dev {
+        match Command::new("bwrap").arg("--help").output() {
+            Ok(h) if h.status.success() => String::from_utf8_lossy(&h.stdout).contains("--dev DEST"),
+            _ => false,
+        }
+    } else {
+        false
+    };
+    Ok(render_argv(
+        project,
+        command,
+        positional,
+        config,
+        supervisor.shim_binary(),
+        supervisor.socket_host_path(),
+        &mountinfo,
+        dev_takes_dest,
+    ))
+}
 
-    argv.push("--tmpfs".into());
-    argv.push(resolved_mount_dest("/tmp"));
-    argv.push("--tmpfs".into());
-    argv.push(resolved_mount_dest("/run"));
-    argv.extend(shim_binds(supervisor.shim_binary(), supervisor.socket_host_path()));
+/// Render the bwrap argv from a resolved config. Pure apart from the
+/// caller-supplied mountinfo and --dev form: policy comes from the
+/// config; shim/socket binds, the project bind, and the session flags
+/// are runtime injection and are never part of the merge.
+pub fn render_argv(
+    project: &Path,
+    command: &str,
+    positional: &[String],
+    config: &crate::config::ResolvedConfig,
+    shim_binary: &Path,
+    socket: &Path,
+    mountinfo: &str,
+    dev_takes_dest: bool,
+) -> Vec<String> {
+    let mut argv: Vec<String> = vec!["bwrap".into()];
+    if config.unshare.user {
+        argv.push("--unshare-user".into());
+    }
+    if config.unshare.pid {
+        argv.push("--unshare-pid".into());
+    }
+    if config.unshare.ipc {
+        argv.push("--unshare-ipc".into());
+    }
+    if config.unshare.uts {
+        argv.push("--unshare-uts".into());
+    }
+    if config.unshare.cgroup {
+        argv.push("--unshare-cgroup".into());
+    }
+    if config.unshare.net {
+        argv.push("--unshare-net".into());
+    }
+    if let Some(hostname) = &config.hostname {
+        argv.push("--hostname".into());
+        argv.push(hostname.clone());
+    }
+    if config.root_bind {
+        argv.push("--ro-bind".into());
+        argv.push("/".into());
+        argv.push("/".into());
+    }
+    if config.fuse_masks {
+        argv.extend(fuse_masks(mountinfo));
+    }
+    if config.dev {
+        argv.push("--dev".into());
+        if dev_takes_dest {
+            argv.push("/dev".into());
+        }
+    }
+    for dest in &config.tmpfs {
+        argv.push("--tmpfs".into());
+        argv.push(resolved_mount_dest(dest));
+    }
+    for bind in &config.binds {
+        argv.push(bind.mode.flag().into());
+        argv.push(bind.source.clone());
+        argv.push(bind.dest.clone());
+    }
+    for (key, value) in &config.env_set {
+        argv.push("--setenv".into());
+        argv.push(key.clone());
+        argv.push(value.clone());
+    }
+    for key in &config.env_unset {
+        argv.push("--unsetenv".into());
+        argv.push(key.clone());
+    }
+    argv.extend(shim_binds(shim_binary, socket));
     // No /root mask: host permissions are the visibility boundary
     // (0700 by default). Masking it turned a permission check into a
     // pen-wide failure on symlink layouts such as /root -> var/roothome.
@@ -198,13 +259,13 @@ pub fn bwrap_argv(
     argv.push("-c".into());
     argv.push(command.to_owned());
     argv.extend(positional.iter().cloned());
-    Ok(argv)
+    argv
 }
 
 /// Run the command in the pen. Returns the command's exit code (plus the
 /// pen trailer on a pen-caused failure).
-pub fn run(project: &Path, command: &str, positional: &[String], supervisor: &Supervisor) -> ExitCode {
-    let argv = match bwrap_argv(project, command, positional, &supervisor) {
+pub fn run(project: &Path, command: &str, positional: &[String], supervisor: &Supervisor, config: &crate::config::ResolvedConfig) -> ExitCode {
+    let argv = match bwrap_argv(project, command, positional, &supervisor, config) {
         Ok(argv) => argv,
         Err(msg) => {
             eprintln!("{msg}");
@@ -432,6 +493,77 @@ mod tests {
             fuse_masks(MOUNTINFO),
             vec!["--tmpfs".to_string(), "/mnt/rclone".to_string()]
         );
+    }
+
+    fn default_config() -> crate::config::ResolvedConfig {
+        use crate::config::{ResolvedConfig, Unshare};
+        use std::collections::BTreeMap;
+        ResolvedConfig {
+            unshare: Unshare { user: true, pid: true, ipc: true, uts: true, cgroup: true, net: true },
+            root_bind: true,
+            dev: true,
+            fuse_masks: true,
+            hostname: None,
+            tmpfs: vec!["/tmp".to_string(), "/run".to_string()],
+            binds: Vec::new(),
+            env_set: BTreeMap::new(),
+            env_unset: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn render_defaults_match_hardcoded_pen() {
+        let argv = render_argv(
+            Path::new("/proj"),
+            "true",
+            &[],
+            &default_config(),
+            Path::new("/usr/bin/elevate"),
+            Path::new("/tmp/x/supervisor.sock"),
+            MOUNTINFO,
+            true,
+        );
+        let list: Vec<&str> = argv.iter().map(String::as_str).collect();
+        assert_eq!(&list[..8], ["bwrap", "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup", "--unshare-net", "--ro-bind"]);
+        assert!(list.windows(3).any(|w| w == ["--ro-bind", "/", "/"]));
+        assert!(list.windows(2).any(|w| w == ["--tmpfs", "/mnt/rclone"]));
+        assert!(list.windows(2).any(|w| w == ["--dev", "/dev"]));
+        assert!(list.windows(2).any(|w| w == ["--tmpfs", "/tmp"]));
+        assert!(list.windows(2).any(|w| w == ["--tmpfs", "/run"]));
+        // Project bind lands after the shim binds, before session flags.
+        let project_idx = list.windows(3).position(|w| w == ["--bind", "/proj", "/proj"]).unwrap();
+        let shim_idx = list.iter().position(|s| *s == "/tmp/stewart-shims/native").unwrap();
+        assert!(project_idx > shim_idx);
+        assert_eq!(&list[list.len() - 6..], ["--die-with-parent", "--new-session", "--", "bash", "-c", "true"]);
+    }
+
+    #[test]
+    fn render_honours_net_off_fuse_off_and_binds() {
+        use crate::config::{Bind, BindMode};
+        let mut config = default_config();
+        config.unshare.net = false;
+        config.fuse_masks = false;
+        config.hostname = Some("box".to_string());
+        config.binds = vec![
+            Bind { source: "/home/u/.cache".into(), dest: "/home/u/.cache".into(), mode: BindMode::Rw },
+            Bind { source: "/data".into(), dest: "/data".into(), mode: BindMode::RoTry },
+        ];
+        let argv = render_argv(
+            Path::new("/proj"),
+            "true",
+            &[],
+            &config,
+            Path::new("/usr/bin/elevate"),
+            Path::new("/tmp/x/supervisor.sock"),
+            MOUNTINFO,
+            true,
+        );
+        let list: Vec<&str> = argv.iter().map(String::as_str).collect();
+        assert!(!list.contains(&"--unshare-net"));
+        assert!(!list.windows(2).any(|w| w == ["--tmpfs", "/mnt/rclone"]));
+        assert!(list.windows(2).any(|w| w == ["--hostname", "box"]));
+        assert!(list.windows(3).any(|w| w == ["--bind", "/home/u/.cache", "/home/u/.cache"]));
+        assert!(list.windows(3).any(|w| w == ["--ro-bind-try", "/data", "/data"]));
     }
 
     #[test]
